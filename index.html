@@ -202,8 +202,8 @@ $('#loginForm').addEventListener('submit', async ev => {
     S.token = r.token; S.me = r.me; store.set('name', r.me.name); if (p.keep) store.set('session', { token: r.token, me: r.me }); enter();
   } catch (e) { m(e.message); } finally { $('#lbtn').disabled = false; }
 });
-function signOut(msg) { S = { ...S, token: null, me: null, data: null, theatre: null, mine: null, dept: null, deptAt: null }; store.del('session'); newPin = false; $('#newBox').classList.add('hidden'); $('#loginForm').reset(); $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); $('#lmsg').className = 'msg info'; $('#lmsg').textContent = msg || ''; names(); }
-async function enter() {
+function signOut(msg) { S = { ...S, token: null, me: null, data: null, theatre: null, mine: null, dept: null, deptAt: null }; store.del('session'); store.del('welcome'); S.people = null; newPin = false; $('#newBox').classList.add('hidden'); $('#loginForm').reset(); $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); $('#lmsg').className = 'msg info'; $('#lmsg').textContent = msg || ''; names(); }
+async function enter() { if (S.me.role !== 'Administrator') store.del('welcome');
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#main').innerHTML = '<p class="note">Loading today\'s list…</p>'; go('today'); await flush(); await refresh();
 }
@@ -577,11 +577,45 @@ async function vMe(m) {
   if (S.me.role !== 'Administrator') return;
   try { const r = await call('people'); if (S.view !== 'me') return;
     const on = r.people.filter(p => p.active), off = r.people.filter(p => !p.active);
-    $('#ppl').innerHTML = `<p class="note">${r.lastCopy ? `Last nightly copy of the register: ${nice(r.lastCopy.slice(0, 10))}, ${r.lastCopy.slice(11, 16)}.${r.lastCopy.slice(0, 10) < addDays(today(), -1) ? ' <b style="color:var(--danger)">It is overdue. Open the register and choose Pain register, Set up the nightly copy.</b>' : ''}` : 'The nightly copy of the register has not been set up yet.'}</p><h3>People at ${SITE}</h3><p class="note">Read a new code to the person yourself. It works once, within 7 days, and cancels their present PIN. Removing someone signs them out at once, and their past entries stay.</p><div class="card">${on.map(p => `<div class="person"><div>${esc(p.name)}<br><span class="note">${esc(p.role)}. ${p.hasPin ? 'Has a PIN' : 'No PIN yet'}</span></div>${p.role === 'Administrator' ? '' : `<div class="row"><button class="btn" data-a="code" data-x="${esc(p.name)}" ${p.hasPin ? 'data-has="1"' : ''}>New code</button><button class="btn" data-a="person" data-op="remove" data-x="${esc(p.name)}">Remove</button></div>`}</div>`).join('')}</div>
+    $('#ppl').innerHTML = `<p class="note">${r.lastCopy ? `Last nightly copy of the register: ${nice(r.lastCopy.slice(0, 10))}, ${r.lastCopy.slice(11, 16)}.${r.lastCopy.slice(0, 10) < addDays(today(), -1) ? ' <b style="color:var(--danger)">It is overdue. Open the register and choose Pain register, Set up the nightly copy.</b>' : ''}` : 'The nightly copy of the register has not been set up yet.'}</p><div id="wel"></div><h3>People at ${SITE}</h3><p class="note">New code is for a forgotten PIN. It works once, within 7 days, and cancels their present PIN. Removing someone signs them out at once, and their past entries stay.</p><div class="card">${on.map(p => `<div class="person"><div>${esc(p.name)}<br><span class="note">${esc(p.role)}. ${p.hasPin ? 'Has a PIN' : 'No PIN yet'}</span></div>${p.role === 'Administrator' ? '' : `<div class="row"><button class="btn" data-a="code" data-x="${esc(p.name)}" ${p.hasPin ? 'data-has="1"' : ''}>New code</button><button class="btn" data-a="person" data-op="remove" data-x="${esc(p.name)}">Remove</button></div>`}</div>`).join('')}</div>
     <h3>Add a person</h3><div class="card"><div class="f"><label class="l" for="pname">Full name, as it should appear</label><input id="pname" type="text" autocomplete="off" maxlength="60" placeholder="e.g. Dr A Kumar"></div><div class="row"><button class="btn pri" data-a="person" data-op="add" data-role="Doctor">Add as doctor</button><button class="btn pri" data-a="person" data-op="add" data-role="Pain nurse">Add as pain nurse</button></div></div>
     ${off.length ? `<details><summary>Removed (${off.length})</summary><div class="card">${off.map(p => `<div class="person"><div>${esc(p.name)}<br><span class="note">${esc(p.role)}</span></div><button class="btn" data-a="person" data-op="restore" data-x="${esc(p.name)}">Bring back</button></div>`).join('')}</div></details>` : ''}`;
+    S.people = on; drawWelcome();
   } catch (e) { $('#ppl').innerHTML = `<div class="banner">${esc(e.message)}</div>`; }
 }
+/* Welcome messages: one private message for each person who has no PIN yet. The codes stay on this phone, so that a message
+   can be sent again without cancelling the first code, and go when the person sets a PIN, after 7 days, or at sign-out. */
+const welcomes = () => store.get('welcome', {});
+const welcomeText = (name, code, until) => `Dear ${name},
+
+Here is your personal starter code for our pain app: *${code}*
+
+1. Open ${location.origin}${location.pathname}
+2. Choose your name and enter this code.
+3. Set your own 6-digit PIN. Use the PIN from then on.
+
+The code works once, until ${nice(istDay(until - 864e5))}. Please don't share it or your PIN.
+
+To keep the app on your phone, open the link in Safari or Chrome, then choose Share or the menu, and "Add to Home Screen".
+
+Message me if you get stuck.
+
+${S.me.name}`;
+const istDay = t => new Date(t + 330 * 6e4).toISOString().slice(0, 10);
+async function newCode(name, fresh) {
+  const r = await call('starter', { name, fresh }), p = S.people?.find(x => x.name === name);
+  if (p) { p.codeUntil = r.until; p.hasPin = false; }
+  store.set('welcome', { ...welcomes(), [name]: { code: r.code, until: r.until } });
+  return r.code;
+}
+function drawWelcome() {
+  if (!$('#wel') || !S.people) return;
+  const W = welcomes(), wait = S.people.filter(p => p.role !== 'Administrator' && !p.hasPin), mine = p => W[p.name] && W[p.name].until === p.codeUntil && W[p.name], none = wait.filter(p => !p.codeUntil).length;
+  store.set('welcome', Object.fromEntries(wait.filter(mine).map(p => [p.name, W[p.name]])));
+  $('#wel').innerHTML = !wait.length ? '' : `<h3>Welcome messages</h3><p class="note">${plural(wait.length, 'person').replace('persons', 'people')} without a PIN. Each message has that person’s own code, so send it to them alone, never to the group.</p><div class="card">${none ? `<button class="btn pri" data-a="wall" style="width:100%;margin-bottom:12px">Make ${none === 1 ? 'the message' : `all ${none} messages`}</button>` : ''}${wait.map(p => { const w = mine(p), x = `data-x="${esc(p.name)}"`;
+    return `<div class="person" data-wel="${esc(p.name)}"><div>${esc(p.name)}<br><span class="note">${w ? (w.sent ? `<b>${w.sent}</b>. ` : 'Ready to send. ') + `Code works until ${nice(istDay(p.codeUntil - 864e5))}` : p.codeUntil ? 'A code was made on another phone or computer' : 'No message yet'}</span></div>${w ? `<div class="row">${navigator.share ? `<button class="btn${w.sent ? '' : ' pri'}" data-a="wshare" ${x}>Share</button>` : ''}<button class="btn${w.sent || navigator.share ? '' : ' pri'}" data-a="wcopy" ${x}>Copy</button></div><details style="flex-basis:100%"><summary>See the message</summary><p class="note" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(welcomeText(p.name, w.code, w.until))}</p></details>` : p.codeUntil ? `<button class="btn" data-a="wnew" ${x}>Make a new one</button>` : ''}</div>`; }).join('')}</div>`;
+}
+function welcomeSent(name, how) { const W = welcomes(); if (W[name]) { W[name].sent = how; store.set('welcome', W); } drawWelcome(); }
 
 /* ---------- My work: this person's own figures. The server sends no colleague's name. ---------- */
 const FAMILY = { 'Epidural': ['E', 'Epidural'], 'Caudal epidural': ['E', 'Caudal'], 'Labour epidural': ['L', 'Labour epidural'], 'Peripheral nerve': ['N', 'Arm or leg nerve'], 'Chest wall and truncal': ['C', 'Chest or abdominal wall'], 'IV opioid': ['I', 'IV PCA or infusion'], 'Other': ['O', 'Unusual position'] };
@@ -1013,7 +1047,14 @@ $('#main').addEventListener('click', async e => {
   else if (a === 'me') go('me');
   else if (a === 'mineDays') { S.mineDays = +b.dataset.n; draw(); $(`.work [data-n="${b.dataset.n}"]`)?.focus({ preventScroll: true }); }
   else if (a === 'out') { const n = queue().length; if (n && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to sign out'; return toast(`${plural(n, 'entry').replace('entrys', 'entries')} on this phone not sent yet. ${n === 1 ? 'It' : 'They'} will wait here until you sign in again on this phone.`); } signOut(); }
-  else if (a === 'code') { if (b.dataset.has && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Cancel old PIN?'; return; } b.disabled = true; try { const r = await call('starter', { name: b.dataset.x }); b.outerHTML = `<b style="font-size:20px;letter-spacing:2px">${esc(r.code)}</b>`; } catch (err) { toast(err.message); b.disabled = false; } }
+  else if (a === 'code') { if (b.dataset.has && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Cancel old PIN?'; return; } b.disabled = true; try { const code = await newCode(b.dataset.x, false); b.outerHTML = `<b style="font-size:20px;letter-spacing:2px">${esc(code)}</b>`; drawWelcome(); } catch (err) { toast(err.message); b.disabled = false; } }
+  else if (a === 'wall') { b.disabled = true; const L = S.people.filter(p => p.role !== 'Administrator' && !p.hasPin && !p.codeUntil).map(p => p.name); let n = 0, bad = '';
+    for (const name of L) { b.textContent = `Making ${++n} of ${L.length}…`; try { await newCode(name, true); } catch (err) { bad = err.message; if (err.offline || err.auth) break; } }
+    if (!S.token) return; if (S.view === 'me') await vMe($('#main')); toast(bad || 'Messages ready. Send each one privately.'); }
+  else if (a === 'wnew') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Cancel the earlier code?'; return; } b.disabled = true; try { await newCode(b.dataset.x, false); drawWelcome(); } catch (err) { toast(err.message); b.disabled = false; } }
+  else if (a === 'wcopy' || a === 'wshare') { const name = b.dataset.x, w = welcomes()[name]; if (!w) return drawWelcome(); const text = welcomeText(name, w.code, w.until);
+    if (a === 'wshare') { try { await navigator.share({ text }); welcomeSent(name, 'Shared'); } catch (err) { if (err.name !== 'AbortError') toast('Sharing did not open. Use Copy.'); } }
+    else { try { await navigator.clipboard.writeText(text); welcomeSent(name, 'Copied'); toast(`Copied. Paste it into your private chat with ${name}.`); } catch { const d = b.closest('.person').querySelector('details'); d.open = true; toast('Copying is blocked here. Select the message and copy it.'); } } }
 });
 { const s = store.get('session', null); if (s) { S.token = s.token; S.me = s.me; enter(); } else names(); }
 </script>
