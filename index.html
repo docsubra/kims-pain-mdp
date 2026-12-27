@@ -106,6 +106,11 @@ table { width:100%; border-collapse:collapse; font-size:14px; } td,th { text-ali
 .work .it { display:grid; grid-template-columns:12px 1fr; gap:10px; width:100%; text-align:left; padding:9px 0; border-top:1px solid var(--border); font-size:14.5px; line-height:1.35; min-height:44px; } .work .it:first-of-type { border:0; } .work .it > i { width:12px; height:12px; border-radius:50%; margin-top:4px; } .work .it small { display:block; color:var(--muted); font-size:13.5px; } .work button.it b { color:var(--teal-dark); text-decoration:underline; } .work .it b { font-weight:500; }
 .work .wk { display:flex; gap:3px; align-items:flex-end; height:74px; } .work .wk i { flex:1; background:var(--N); border-radius:3px 3px 0 0; min-height:2px; }
 .work svg { display:block; margin:auto; max-width:100%; } .work svg text { font-family:inherit; }
+.round .rh { display:flex; justify-content:space-between; align-items:baseline; gap:10px; } .round .rh b { font-size:19px; } .round .rp { height:10px; border-radius:6px; background:#E3EAF3; overflow:hidden; margin:9px 0 4px; } .round .rp i { display:block; height:100%; background:#0b9e6e; border-radius:6px; }
+.rr { display:grid; grid-template-columns:auto 1fr auto; gap:12px; align-items:center; padding:11px 0; border-top:1px solid var(--border); } .rr .bed { background:var(--navy); color:#fff; border-radius:9px; padding:7px 10px; font-weight:700; max-width:92px; overflow-wrap:anywhere; text-align:center; } .rr small { display:block; color:#55647A; font-size:13.5px; } .rr small.red { color:var(--danger); font-weight:600; } .rr .btn { min-height:52px; padding:0 20px; font-size:16.5px; }
+.act { border:2px solid var(--danger); border-radius:14px; padding:12px 12px 2px; margin-bottom:14px; background:#FFF6F5; } .act p { margin:0 0 12px; font-size:14.5px; } .act p b { color:var(--danger); }
+.duty { display:block; margin:6px 0; font-size:1.12em; }
+.ent { margin:8px 0; font-size:13.5px; } .ent td { padding:3px 10px 3px 0; vertical-align:top; }
 </style>
 </head>
 <body>
@@ -144,7 +149,7 @@ function raw(p) {
 }
 async function call(action, more = {}) {
   const r = await raw({ action, token: S.token, ...more });
-  if (!r.ok) { if (r.auth) signOut('Please sign in again.'); throw Object.assign(new Error(r.error), { retry: r.retry, auth: r.auth }); }
+  if (!r.ok) { if (r.auth) signOut('Please sign in again.'); throw Object.assign(new Error(r.error), { retry: r.retry, auth: r.auth, dup: r.dup }); }
   return r;
 }
 /* Entries that could not be sent wait on this phone and go when the connection returns. */
@@ -166,6 +171,15 @@ async function flush() {
     try { await call(q.action, q.p); drop(q); }
     catch (e) { if (e.offline || e.retry || e.auth) break; q.error = e.message; store.set('queue', store.get('queue', []).map(x => x.p.key === q.p.key ? q : x)); }
   } } finally { flushing = false; }
+}
+/* What a waiting or refused entry says, so it can be read, corrected and sent again. */
+const KIND = { start: 'New catheter or PCA', review: 'Review', end: 'Removal', edit: 'Edited details', fixReview: 'Corrected review', fixEnd: 'Corrected removal', followUp: 'Follow-up call', learn: 'Learning point', plan: 'New removal date', setAside: 'Not for follow-up', power: 'Leg power check', away: 'Catheter call' };
+function waiting(x) {
+  const p = x.p, c = S.data?.cases.find(y => y['Case ID'] === p.id), k = p.key, seen = { ...(p.data || {}), 'Ward or bed': p.bed || p.data?.['Ward or bed'], 'Planned removal': p.planned || p.data?.['Planned removal'], 'Blood thinner': p.thinner || p.data?.['Blood thinner'], 'Leg power': p.result, 'What was done': p.done, 'Note': p.note };
+  const fix = x.error && (x.action === 'start' || (c && (x.action === 'review' || (x.action === 'end' && !c['How it ended']))));
+  return `<div class="banner" style="margin-top:10px"><b>${KIND[x.action] || 'Entry'}${c ? ` for ${esc(label(c))}, bed ${esc(c['Ward or bed'])}` : p.data?.Initials ? ` for ${esc(p.data.Initials)}` : ''}, ${nice(new Date(x.at + 330 * 6e4).toISOString().slice(0, 10))} ${new Date(x.at + 330 * 6e4).toISOString().slice(11, 16)}.</b> ${x.error ? 'Not accepted: ' + esc(x.error) : 'Waiting on this phone for a connection.'}
+  <details class="ent"><summary>See what was entered</summary><table>${Object.entries(seen).filter(([, v]) => v !== '' && v != null).map(([a, v]) => `<tr><td class="note">${esc(a)}</td><td>${esc(v)}</td></tr>`).join('')}</table></details>
+  ${x.error ? `<div class="row">${fix ? `<button class="btn pri" data-a="fixq" data-x="${esc(k)}">Correct and send again</button>` : `<button class="btn pri" data-a="tryq" data-x="${esc(k)}">Try again</button>`}<button class="btn link" data-a="dropq" data-x="${esc(k)}">Discard it</button></div>` : ''}</div>`;
 }
 const drop = q => store.set('queue', store.get('queue', []).filter(x => x.p.key !== q.p.key));
 
@@ -208,6 +222,7 @@ function go(v, arg) { S.view = v; S.arg = arg; document.querySelectorAll('nav bu
 /* ---------- small helpers ---------- */
 const nowISO = () => new Date(Date.now() + 330 * 6e4).toISOString();             // India time on any device
 const today = () => nowISO().slice(0, 10), clock = () => nowISO().slice(11, 16);
+
 const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const gap = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 const nice = d => d ? new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '';
@@ -236,15 +251,17 @@ function flags(c) {
   if (missed(c)) out.push(['m', a ? 'Review missed, last ' + nice(a.Date) : 'Review missed, none yet']);
   else if (due(c)) out.push(['a', 'Review due today']);
   if (!outBy(c)) out.push(['a', 'No removal date']);
-  else if (outBy(c) < t) out.push([isLab(c['Technique']) ? 'r' : 'a', `Removal ${lateBy(c)}`]);
-  else if (outBy(c) === t) out.push([isLab(c['Technique']) ? 'r' : 'a', isLab(c['Technique']) ? 'Must come out today' : 'Removal planned today']);
+  else if (outBy(c) < t) out.push([isCap(c) ? 'r' : 'a', `Removal ${lateBy(c)}`]);
+  else if (outBy(c) === t) out.push([isCap(c) ? 'r' : 'a', isCap(c) ? 'Must come out today' : 'Removal planned today']);
   if (gap(c['Inserted on'], t) >= s.longStay) out.push(['a', 'Day ' + gap(c['Inserted on'], t)]);
   if (c['Blood thinner'] && c['Blood thinner'] !== 'None') out.push(['a', c['Blood thinner']]);
   return out;
 }
 /* A labour catheter is due out by the day after insertion, whatever date was typed. Set by the director on 27 December 2026. */
 const isLab = T => /labour/i.test(T || ''), labMax = d => addDays(d, 1);
-const outBy = c => { const p = c['Planned removal'] || '', m = isLab(c['Technique']) ? labMax(c['Inserted on']) : ''; return !m ? p : !p || p > m ? m : p; };
+/* An epidural in an obstetric patient entered as another kind has the same limit, unless a reason for staying longer is given. */
+const isObs = c => c['Surgery group'] === 'Obstetric' && /^(Epidural|Caudal)/.test(c['Technique'] || ''), isCap = c => isLab(c['Technique']) || (isObs(c) && !c['Reason for longer stay']), LONGER = ['Caesarean, pain relief continues', 'Other clinical reason'];
+const outBy = c => { const p = c['Planned removal'] || '', m = isCap(c) ? labMax(c['Inserted on']) : ''; return !m ? p : !p || p > m ? m : p; };
 const lateBy = c => { const n = gap(outBy(c), today()); return `${n} day${n > 1 ? 's' : ''} overdue`; };
 const wday = d => new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 const WHEN = [['late', 'Overdue'], ['now', 'Today'], ['next', 'Tomorrow'], ['later', 'Later'], ['none', 'No date']];
@@ -262,10 +279,14 @@ const deptLink = () => S.me.role === 'Administrator' ? `<button class="btn dept"
 function draw() {
   const m = $('#main'); m.classList.toggle('wide', S.view === 'dept');
   if (!S.data && S.view !== 'me' && S.view !== 'mine' && S.view !== 'dept') { m.innerHTML = S.err ? `<div class="banner">${esc(S.err)}</div><button class="btn" data-a="reload">Try again</button>` : '<p class="note">Loading…</p>'; return; }
-  ({ today: vToday, start: vStart, review: vReview, end: vEnd, call: vCall, one: vOne, learn: vLearn, me: vMe, mine: vWork, dept: vDept }[S.view])(m);
+  ({ today: vToday, start: vStart, review: vReview, end: vEnd, call: vCall, one: vOne, learn: vLearn, me: vMe, mine: vWork, dept: vDept, power: vPower, away: vAway }[S.view])(m);
 }
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /* How many patients have a catheter, by kind. Two catheters in one patient count once. An IV PCA is not a catheter, so it is counted beside them. */
+/* After the catheter: patients who left with one still in, and leg power the day after an epidural comes out. */
+const homes = () => S.data.cases.filter(c => c['Reason for ending'] === 'Transferred or discharged with it' && !c['Out confirmed on']), homeDue = c => (c['Last home call'] || c['Ended on']) < today();
+/* One check the day after an epidural comes out. It drops off the list by itself a day later. */
+const powers = () => S.data.cases.filter(c => c['Power check due'] >= addDays(today(), -1));
 function counts(list) {
   const cat = list.filter(c => !isIV(c['Technique'])), kinds = [['Epidural', c => isNeur(c._family) && !isLab(c['Technique'])], ['Labour epidural', c => isLab(c['Technique'])], ['Nerve or chest wall', c => !isNeur(c._family) && !isLab(c['Technique'])]];
   return { patients: new Set(cat.map(c => (c['Ward or bed'] + '|' + label(c)).toLowerCase())).size, catheters: cat.length, iv: list.length - cat.length, kinds: kinds.map(([n, f]) => [n, cat.filter(f).length]).filter(x => x[1]) };
@@ -275,16 +296,18 @@ const brief = c => cath(c).replace(' (surgical)', '') + (/^T|^L/.test(c['Level o
 function todos(list, calls) {
   const out = [], add = (rank, bed, title, note, go, a, id) => out.push({ rank, bed: bed + '', title, note, go, a, id });
   list.forEach(({ c, f, w }) => {
-    const id = c['Case ID'], bed = c['Ward or bed'], who = label(c) + '. ', lab = isLab(c['Technique']), iv = isIV(c['Technique']), thin = c['Blood thinner'] && c['Blood thinner'] !== 'None' && !iv ? `On ${c['Blood thinner']}, check the last dose first.` : '', sick = f.filter(x => x[0] === 'r' && !/^Removal|^Must/.test(x[1])).map(x => x[1]);
-    if (lab && w === 'late') add(0, bed, `${who}Labour epidural ${lateBy(c)}`, 'Take it out now. ' + thin, 'Remove', 'end', id);
+    const id = c['Case ID'], bed = c['Ward or bed'], who = label(c) + '. ', lab = isCap(c), epd = isLab(c['Technique']) ? 'Labour epidural' : 'Obstetric epidural', iv = isIV(c['Technique']), thin = c['Blood thinner'] && c['Blood thinner'] !== 'None' && !iv ? `On ${c['Blood thinner']}, check the last dose first.` : '', sick = f.filter(x => x[0] === 'r' && !/^Removal|^Must/.test(x[1])).map(x => x[1]);
+    if (lab && w === 'late') add(0, bed, `${who}${epd} ${lateBy(c)}`, 'Take it out now. ' + thin, 'Remove', 'end', id);
     if (sick.length) add(1, bed, who + sick.join(', '), `${brief(c)}. ${due(c) ? 'At the last review.' : 'Seen today. Check again.'}`, 'Review', 'review', id);
-    if (lab && w === 'now') add(2, bed, `${who}Labour epidural out today`, 'Today is the limit. ' + thin, 'Remove', 'end', id);
+    if (lab && w === 'now') add(2, bed, `${who}${epd} out today`, 'Today is the limit. ' + thin, 'Remove', 'end', id);
     if (!lab && w === 'late') add(3, bed, `${who}${brief(c)}, removal ${lateBy(c)}`, `${iv ? 'Stop' : 'Remove'} it or set a new date. ${thin}`, 'Decide', 'jump', id);
     if (!sick.length && missed(c)) add(4, bed, `${who}Review missed`, c._reviews.length ? `Last seen ${nice(c._reviews[c._reviews.length - 1].Date)}.` : 'Not reviewed yet.', 'Review', 'review', id);
     if (!lab && w === 'now') add(5, bed, `${who}${brief(c)} out today`, `${iv ? 'Stop' : 'Remove'} it or set a new date. ${thin}`, 'Decide', 'jump', id);
     if (!lab && w === 'none') add(5, bed, `${who}${brief(c)} has no removal date`, 'Set one.', 'Decide', 'jump', id);
     if (!sick.length && due(c) && !missed(c)) add(6, bed, `${who}Review due today`, brief(c), 'Review', 'review', id);
   });
+  powers().filter(c => c['Power check due'] <= today()).forEach(c => add(4, c['Ward or bed'], `${label(c)}. Check leg power`, `${brief(c)} came out ${nice(c['Out confirmed on'] || c['Ended on'])}.`, 'Check', 'power', c['Case ID']));
+  homes().filter(homeDue).forEach(c => add(3, 'Home', `${label(c)}. Left with the catheter in`, `${brief(c)}, day ${gap(c['Inserted on'], today())}. Daily call until it is out.`, 'Call', 'away', c['Case ID']));
   calls.filter(c => c['Follow up due'] <= today()).forEach(c => add(7, 'Call', `${label(c)}. Follow-up call ${c['Follow up due'] < today() ? 'overdue' : 'due today'}`, brief(c), 'Call', 'call', c['Case ID']));
   out.sort((a, b) => a.rank - b.rank || a.bed.localeCompare(b.bed, 'en', { numeric: true }));
   /* One line a patient: the most urgent leads, anything else is named under it. */
@@ -297,40 +320,58 @@ function vToday(m) {
   const groups = WHEN.map(([k, t]) => ({ k, t, x: list.filter(y => y.w === k) }));
   if (S.only && !groups.some(g => g.k === S.only && g.x.length)) S.only = '';
   const th = S.theatre?.items || [], calls = S.data.cases.filter(c => c['Follow up due']).sort((a, b) => a['Follow up due'] < b['Follow up due'] ? -1 : 1);
-  const todo = todos(list, calls), urgent = todo.filter(x => x.rank < 4).length, shown = S.allDo || todo.length <= Math.max(5, urgent) + 1 ? todo.length : Math.max(5, urgent), over = S.data.cases.filter(c => c['How it ended'] && !c['Follow up due'] && c['Ended on'] >= addDays(today(), -7)), idText = c => [c['Initials'], c['Hospital number']].filter(Boolean).join(', ') || c['Case ID'];
+  const todo = todos(list, calls), urgent = todo.filter(x => x.rank < 4).length, shown = S.allDo || todo.length <= Math.max(5, urgent) + 1 ? todo.length : Math.max(5, urgent), over = S.data.cases.filter(c => c['How it ended'] && !c['Follow up due'] && !c['Power check due'] && !homes().includes(c) && c['Ended on'] >= addDays(today(), -7)), idText = c => [c['Initials'], c['Hospital number']].filter(Boolean).join(', ') || c['Case ID'];
   { const n = todo.length + th.length, b = $('nav [data-v="today"]'); b.innerHTML = 'Today' + (n ? ` <span class="cnt ${urgent ? 'u' : ''}" aria-label="${n} to do">${n}</span>` : ''); }
-  m.innerHTML = `<h2>${new Date(today() + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })}${S.busy ? ' <span class="note">updating…</span>' : ''}</h2>
+  const away = homes(), pows = powers().sort((a, b) => a['Power check due'] < b['Power check due'] ? -1 : 1), nurse = S.me.role === 'Pain nurse';
+  /* Everyone has the same blocks. The order follows the role: the nurse's round first, or theatre and alerts first for doctors. Asked for by the director, 27 December 2026. */
+  const head = `<h2>${new Date(today() + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })}${S.busy ? ' <span class="note">updating…</span>' : ''}</h2>
   <div class="mywork"><button class="btn" data-a="mine">${chart}My work</button>${deptLink()}</div>
-  ${S.err ? `<div class="banner" style="margin-top:10px">${esc(S.err)} This list may be out of date.</div>` : ''}
-  ${q.map(x => `<div class="banner" style="margin-top:10px">${x.error ? `An entry saved on this phone was not accepted: ${esc(x.error)} <button class="btn link" data-a="dropq" data-x="${x.p.key}">Discard it</button>` : 'An entry is waiting on this phone for a connection.'}</div>`).join('')}
-  <div class="hero"><div class="big"><b>${n.patients}</b><span>${n.patients === 1 ? 'patient has' : 'patients have'} a catheter<small>${[...n.kinds.map(([t, k]) => `${t} ${k}`), n.iv ? `IV PCA or infusion ${n.iv}` : ''].filter(Boolean).join(' · ') || 'Nothing in place'}</small></span></div>
+`,
+  notes = `  ${S.err ? `<div class="banner" style="margin-top:10px">${esc(S.err)} This list may be out of date.</div>` : ''}
+  ${q.map(waiting).join('')}
+`,
+  hero = `  <div class="hero"><div class="big"><b>${n.patients}</b><span>${n.patients === 1 ? 'patient has' : 'patients have'} a catheter<small>${[...n.kinds.map(([t, k]) => `${t} ${k}`), n.iv ? `IV PCA or infusion ${n.iv}` : ''].filter(Boolean).join(' · ') || 'Nothing in place'}</small></span></div>
     <div class="when" role="group" aria-label="Show by planned removal">${groups.filter(g => g.k !== 'none' || g.x.length).map(g => `<button class="${g.k} ${g.x.length ? '' : 'nil'}" data-a="only" data-k="${g.k}" aria-pressed="${S.only === g.k}"><b>${g.x.length}</b>${g.t}</button>`).join('')}</div>
     <p style="font-size:13.5px;color:#C9D6E5;margin-top:9px">Planned removal. Tap one to see only those.</p></div>
-  ${th.length ? `<details class="card theatre strip" ${S.thOpen ? 'open' : ''} id="th"><summary><b class="n">${th.length}</b><span><b>From theatre, not added yet</b><small>${th.length === 1 ? 'A catheter or PCA was' : 'Catheters or PCAs were'} started in theatre. Tap to add ${th.length === 1 ? 'it' : 'them'} here for follow-up.</small></span><i aria-hidden="true"></i></summary>${th.map(t => `<div style="padding:10px 0;border-top:1px solid #E6CF8B" class="fromth"><div class="top"><div class="who">${esc(t.kind)}<small>${esc([t.procedure || t.specialty, t.age ? t.age + (t.ageUnit && !/^y/i.test(t.ageUnit) ? ' ' + t.ageUnit : ' y') : '', t.sex, t.hospitalNumber].filter(Boolean).join(', '))}</small><small>${esc(t.doctor)}</small></div><div class="day">${nice(t.date)}</div></div><div class="row" style="margin-top:10px"><button class="btn pri" data-a="fromTheatre" data-i="${S.theatre.items.indexOf(t)}">Add to register</button><button class="btn" data-a="aside" data-i="${S.theatre.items.indexOf(t)}">Not for follow-up</button></div></div>`).join('')}</details>` : ''}
-  ${list.length || todo.length ? `<section class="todo ${urgent ? 'hot' : ''}" aria-label="To do"><div class="h"><span>${todo.length ? 'To do' : 'Nothing to do on the round'}</span>${todo.length ? `<span>${todo.length}${urgent ? `, ${urgent} urgent` : ''}</span>` : ''}</div>${todo.slice(0, shown).map(x => `<button class="${x.rank < 4 ? 'u' : ''}" data-a="${x.a}" data-id="${x.id}"><b class="bed">${esc(x.bed)}</b><span><b>${esc(x.title)}</b><small>${esc(x.note)}</small></span><em>${x.go}</em></button>`).join('')}${shown < todo.length ? `<button data-a="allDo" class="all">Show ${todo.length - shown} more</button>` : ''}</section>` : ''}
-  <div class="row"><button class="btn pri" data-a="new" style="flex:1">Start a new one</button>${list.length ? '<button class="btn" data-a="copy">Copy handover</button>' : ''}</div>
-  ${S.theatre?.problems?.length ? `<p class="note">The ${esc(S.theatre.problems.join(' and '))} case registry could not be read just now, so theatre catheters from there are not listed.</p>` : ''}
-  <h3 id="round">Round list${list.length ? ` <span class="note">${dueN ? `${plural(dueN, 'review')} due today` : 'no reviews due'}${S.only ? '. <button class="btn link" data-a="only" data-k="" style="padding:0 4px">Show all</button>' : ''}</span>` : ''}</h3>
+`,
+  theatre = `  ${th.length ? `<details class="card theatre strip" ${S.thOpen ? 'open' : ''} id="th"><summary><b class="n">${th.length}</b><span><b>From theatre, not added yet</b><small>${th.length === 1 ? 'A catheter or PCA was' : 'Catheters or PCAs were'} started in theatre. Tap to add ${th.length === 1 ? 'it' : 'them'} here for follow-up.</small></span><i aria-hidden="true"></i></summary>${th.map(t => `<div style="padding:10px 0;border-top:1px solid #E6CF8B" class="fromth"><div class="top"><div class="who">${esc(t.kind)}<small>${esc([t.procedure || t.specialty, t.age ? t.age + (t.ageUnit && !/^y/i.test(t.ageUnit) ? ' ' + t.ageUnit : ' y') : '', t.sex, t.hospitalNumber].filter(Boolean).join(', '))}</small><small>${esc(t.doctor)}</small></div><div class="day">${nice(t.date)}</div></div><div class="row" style="margin-top:10px"><button class="btn pri" data-a="fromTheatre" data-i="${S.theatre.items.indexOf(t)}">Add to register</button><button class="btn" data-a="aside" data-i="${S.theatre.items.indexOf(t)}">Not for follow-up</button></div></div>`).join('')}</details>` : ''}
+`,
+  tasks = todo => `  ${list.length || todo.length ? `<section class="todo ${urgent ? 'hot' : ''}" aria-label="To do"><div class="h"><span>${todo.length ? 'To do' : 'Nothing to do on the round'}</span>${todo.length ? `<span>${todo.length}${urgent ? `, ${urgent} urgent` : ''}</span>` : ''}</div>${todo.slice(0, shown).map(x => `<button class="${x.rank < 4 ? 'u' : ''}" data-a="${x.a}" data-id="${x.id}"><b class="bed">${esc(x.bed)}</b><span><b>${esc(x.title)}</b><small>${esc(x.note)}</small></span><em>${x.go}</em></button>`).join('')}${shown < todo.length ? `<button data-a="allDo" class="all">Show ${todo.length - shown} more</button>` : ''}</section>` : ''}
+`,
+  begin = `  <div class="row"><button class="btn pri" data-a="new" style="flex:1">Start a new one</button>${list.length ? '<button class="btn" data-a="copy">Copy handover</button>' : ''}</div>
+`,
+  trouble = `  ${S.theatre?.problems?.length ? `<p class="note">The ${esc(S.theatre.problems.join(' and '))} case registry could not be read just now, so theatre catheters from there are not listed.</p>` : ''}
+`,
+  round = `  <h3 id="round">Round list${list.length ? ` <span class="note">${dueN ? `${plural(dueN, 'review')} due today` : 'no reviews due'}${S.only ? '. <button class="btn link" data-a="only" data-k="" style="padding:0 4px">Show all</button>' : ''}</span>` : ''}</h3>
   ${list.length ? groups.filter(g => g.x.length && (!S.only || S.only === g.k)).map(g => `<div class="grp ${g.k}">${{ late: 'Overdue', now: 'Out today', next: 'Out tomorrow', later: 'Later', none: 'No removal date' }[g.k]} <small>${g.x.length}</small></div>${g.x.map(line).join('')}`).join('') : '<p class="note">Nothing in place. Start a new one when a catheter or PCA goes in.</p>'}
+`,
+  after = `  ${away.length ? `<h3>Left with a catheter in</h3>${away.map(c => `<div class="card"><div class="top"><div class="who">${esc(idText(c))}<small>${esc(cath(c))}, day ${gap(c['Inserted on'], today())}. Left ${nice(c['Ended on'])}</small></div><div class="day">${homeDue(c) ? 'Call due' : 'Called'}<small>${c['Last home call'] ? 'last ' + nice(c['Last home call']) : 'no call yet'}</small></div></div><div class="row" style="margin-top:8px"><button class="btn pri" data-a="away" data-id="${c['Case ID']}">Record the call</button><button class="btn link" data-a="one" data-id="${c['Case ID']}">Details</button></div></div>`).join('')}` : ''}
+  ${pows.length ? `<h3>Leg power after removal</h3>${pows.map(c => `<div class="card"><div class="top"><div class="who">${esc(idText(c))}, bed ${esc(c['Ward or bed'])}<small>${esc(cath(c))}, out ${nice(c['Out confirmed on'] || c['Ended on'])}</small></div><div class="day">${nice(c['Power check due'])}<small>check due</small></div></div><div class="row" style="margin-top:8px"><button class="btn pri" data-a="power" data-id="${c['Case ID']}">Record the check</button></div></div>`).join('')}` : ''}
   ${calls.length ? `<h3>Follow-up calls</h3>${calls.map(c => `<div class="card"><div class="top"><div class="who">${esc(idText(c))}<small>${esc(cath(c))}. ${esc([c['Event at insertion'], c['Complications']].filter(x => x && x !== 'None').join(', '))}</small></div><div class="day">${nice(c['Follow up due'])}<small>${c['Follow up due'] < today() ? 'overdue' : 'due'}</small></div></div><div class="row" style="margin-top:8px"><button class="btn pri" data-a="call" data-id="${c['Case ID']}">Record the call</button><button class="btn link" data-a="one" data-id="${c['Case ID']}">Details</button></div></div>`).join('')}` : ''}
-  ${over.length ? `<details><summary>Ended in the last 7 days (${over.length})</summary>${over.map(c => `<div class="card"><div class="top"><div class="who">${esc(idText(c))}<small>${esc(cath(c))}. ${esc(c['Reason for ending'] || c['How it ended'])}, ${nice(c['Ended on'])}</small></div><button class="btn" data-a="one" data-id="${c['Case ID']}">Open</button></div></div>`).join('')}</details>` : ''}
+  <!--end-->${over.length ? `<details><summary>Ended in the last 7 days (${over.length})</summary>${over.map(c => `<div class="card"><div class="top"><div class="who">${esc(idText(c))}<small>${esc(cath(c))}. ${esc(c['Reason for ending'] || c['How it ended'])}, ${nice(c['Ended on'])}</small></div><button class="btn" data-a="one" data-id="${c['Case ID']}">Open</button></div></div>`).join('')}</details>` : ''}
   <p class="note" style="margin-top:18px">Alerts are reminders for the record. They do not replace ward observations or the escalation protocol.</p>`;
+  if (nurse) {
+    const seen = c => c._reviews.some(r => r.Date === today()), wait = list.filter(x => x.d && !seen(x.c)), done = list.filter(x => seen(x.c)), all = wait.length + done.length, first = list.length - all, also = todo.filter(x => x.a !== 'review' || done.some(y => y.c['Case ID'] === x.id));
+    const row = ({ c, f }) => { const red = f.filter(x => x[0] === 'r').map(x => x[1]); return `<div class="rr"><b class="bed">${esc(c['Ward or bed'])}</b><div><b>${esc(label(c))}</b><small>${esc(brief(c))}, day ${gap(c['Inserted on'], today())}</small>${missed(c) ? '<small class="red">Missed yesterday</small>' : ''}${red.length ? `<small class="red">${esc(red.join(', '))}</small>` : ''}</div><button class="btn pri" data-a="review" data-id="${c['Case ID']}" aria-label="Review ${esc(label(c))}, bed ${esc(c['Ward or bed'])}">Review</button></div>`; };
+    const mine = `<section class="card round" style="margin-top:12px" aria-label="My round"><div class="rh"><b>My round</b><span>${all ? `${done.length} of ${all} seen` : 'Nobody to see today'}</span></div>${all ? `<div class="rp"><i style="width:${done.length / all * 100}%"></i></div>` : ''}${wait.map(row).join('') || (all ? '<p class="note" style="margin:8px 0 0">Everyone has been seen today.</p>' : '')}${first ? `<p class="note" style="margin:8px 0 0">${plural(first, 'patient')} placed today, first review tomorrow.</p>` : ''}</section>`;
+    m.innerHTML = head + notes + mine + (also.length ? tasks(also) : '') + `<div class="row"><button class="btn" data-a="copy" style="flex:1" ${list.length || away.length || pows.length ? '' : 'disabled'}>Copy handover</button><button class="btn" data-a="new">Start a new one</button></div>` + theatre + trouble + after.replace('<!--end-->', hero + round);
+  } else m.innerHTML = head + notes + theatre + begin + tasks(todo) + hero + trouble + round + after;
 }
 /* One patient, one line: bed, who, which catheter, when it comes out. Tap for the rest. */
 function line({ c, f, w }) {
-  const a = c._reviews[c._reviews.length - 1], id = c['Case ID'], open = S.open === id, lab = isLab(c['Technique']), red = f.filter(x => x[0] === 'r' && !/^Removal|^Must/.test(x[1])).map(x => x[1]);
+  const a = c._reviews[c._reviews.length - 1], id = c['Case ID'], open = S.open === id, lab = isLab(c['Technique']), why = isObs(c) && !c['Reason for longer stay'], red = f.filter(x => x[0] === 'r' && !/^Removal|^Must/.test(x[1])).map(x => x[1]);
   const out = w === 'none' ? 'No date' : w === 'late' ? 'Overdue' : w === 'now' ? 'Today' : w === 'next' ? 'Tomorrow' : wday(outBy(c)), side = c['Side'] && !/Not app|Midline/.test(c['Side']) ? ', ' + c['Side'].toLowerCase() : '';
   const todo = missed(c) ? '<span class="red">Review missed</span>' : due(c) ? 'Review due' : a?.Date === today() ? 'Reviewed' : '';
   return `<div class="pt ${w}" id="p_${id}"><button data-a="open" data-id="${id}" aria-expanded="${open}"><span class="bed">${esc(c['Ward or bed'])}</span><span class="who">${esc(label(c))}<small>${esc(brief(c) + side)}</small>${red.length ? `<small class="red">${esc(red.join(', '))}</small>` : ''}</span><span class="out">${out}<small>${w === 'late' ? `by ${plural(gap(outBy(c), today()), 'day')}` : 'Day ' + gap(c['Inserted on'], today())}</small>${todo ? `<small>${todo}</small>` : ''}</span></button>
   ${open ? `<div class="more"><div class="rx"><b>${esc(c['Surgery or indication'])}</b>${c['Hospital number'] ? `, ${esc(c['Hospital number'])}` : ''}<br>In since ${wday(c['Inserted on'])}${c['Level or space'] ? ', level ' + esc(c['Level or space']) : ''}. Started on ${esc(rx(c))}.${changed(c) ? `<br><b>Last change:</b> ${esc(changed(c))}` : ''}${a ? `<br><span class="note">${nice(a.Date)} ${esc(a.Round.toLowerCase())}: pain ${a[P.rest] === '' ? 'not scored' : a[P.rest] + ' at rest, ' + a[P.move] + ' moving'}. Plan: ${esc((a.Plan || '').toLowerCase())}.</span>` : ''}</div>
   <div class="tags">${f.map(([k, t]) => `<span class="tag ${k === 'm' ? 'r' : k}">${esc(t)}</span>`).join('') || '<span class="tag g">Up to date</span>'}</div>
   <div class="row"><button class="btn pri" data-a="review" data-id="${id}">Review</button><button class="btn" data-a="end" data-id="${id}">${isIV(c['Technique']) ? 'Stop' : 'Remove'}</button>${lab ? '' : `<button class="btn" data-a="newdate" data-id="${id}">New date</button>`}<button class="btn link" data-a="one" data-id="${id}">Details</button></div>
-  ${S.dating === id ? `<div style="margin-top:10px"><p class="note" style="margin-bottom:6px">Planned removal, now ${c['Planned removal'] ? wday(c['Planned removal']) : 'not set'}. Change it to:</p><div class="pills">${[0, 1, 2, 3, 4].map(n => addDays(today(), n)).filter(d => d !== c['Planned removal']).map((d, i) => `<button class="pill" data-a="setdate" data-id="${id}" data-d="${d}">${d === today() ? 'Today' : wday(d)}</button>`).join('')}</div></div>` : ''}</div>` : ''}</div>`;
+  ${S.dating === id ? `<div style="margin-top:10px"><p class="note" style="margin-bottom:6px">Planned removal, now ${c['Planned removal'] ? wday(c['Planned removal']) : 'not set'}. Change it to:</p>${why ? `<p class="note" style="margin-bottom:6px"><b>An obstetric epidural comes out by the next day. To keep it longer, say why:</b></p><div class="pills" style="margin-bottom:10px">${LONGER.map(x => `<button class="pill ${S.why === x ? 'on' : ''}" data-a="why" data-d="${x}" aria-pressed="${S.why === x}">${x}</button>`).join('')}</div>` : ''}<div class="pills">${[0, 1, 2, 3, 4].map(n => addDays(today(), n)).filter(d => d !== c['Planned removal'] && (!why || S.why || d <= labMax(c['Inserted on']))).map((d, i) => `<button class="pill" data-a="setdate" data-id="${id}" data-d="${d}">${d === today() ? 'Today' : wday(d)}</button>`).join('')}</div></div>` : ''}</div>` : ''}</div>`;
 }
 function handover() {
   const on = active().sort((a, b) => outBy(a) < outBy(b) ? -1 : outBy(a) > outBy(b) ? 1 : 0), n = counts(on), beds = k => on.filter(c => when(c) === k).map(c => `${c['Ward or bed']} (${label(c)}${isLab(c['Technique']) ? ', labour' : ''})`).join(', ');
   return `PAIN SERVICE, ${SITE}, ${nice(today())}\n${plural(n.patients, 'patient')} with a catheter${n.iv ? `, ${n.iv} on IV PCA or infusion` : ''}\n${beds('late') ? 'OVERDUE: ' + beds('late') + '\n' : ''}OUT TODAY: ${beds('now') || 'none'}\nOUT TOMORROW: ${beds('next') || 'none'}\n\n` + on.map((c, i) => { const a = c._reviews[c._reviews.length - 1], f = flags(c).map(x => x[1]).join('; ');
-    return `${i + 1}. BED ${c['Ward or bed']} (${label(c)})\nSX: ${c['Surgery or indication']}\nCATHETER: ${cath(c)}${c['Side'] && !/Not app/.test(c['Side']) ? ', ' + c['Side'] : ''}, day ${gap(c['Inserted on'], today())}\nDRUG (at start): ${rx(c)}\n${changed(c) ? 'LAST CHANGE: ' + changed(c) + '\n' : ''}NRS: ${a ? (a[P.rest] === '' ? 'not scored' : a[P.rest] + ' rest, ' + a[P.move] + ' moving') : 'no review yet'}\nREMOVAL: ${nice(outBy(c)) || 'no date'}${f ? '\nNOTE: ' + f : ''}`; }).join('\n\n');
+    return `${i + 1}. BED ${c['Ward or bed']} (${label(c)})\nSX: ${c['Surgery or indication']}\nCATHETER: ${cath(c)}${c['Side'] && !/Not app/.test(c['Side']) ? ', ' + c['Side'] : ''}, day ${gap(c['Inserted on'], today())}\nDRUG (at start): ${rx(c)}\n${changed(c) ? 'LAST CHANGE: ' + changed(c) + '\n' : ''}NRS: ${a ? (a[P.rest] === '' ? 'not scored' : a[P.rest] + ' rest, ' + a[P.move] + ' moving') : 'no review yet'}\nREMOVAL: ${nice(outBy(c)) || 'no date'}${f ? '\nNOTE: ' + f : ''}`; }).join('\n\n') + (homes().length ? '\n\nLEFT WITH CATHETER IN, daily call: ' + homes().map(c => `${label(c)} (${cath(c)})`).join(', ') : '') + (powers().length ? '\n\nCHECK LEG POWER: ' + powers().map(c => `${c['Ward or bed']} (${label(c)}), ${nice(c['Power check due'])}`).join(', ') : '');
 }
 
 /* ---------- forms: every field is described once, then drawn, checked and collected the same way ---------- */
@@ -348,7 +389,7 @@ function fieldHTML(f, v) {
   return `<div class="f" data-w="${esc(f.h)}">${/pills|multi|scale/.test(f.type) ? lab : lab.replace('<span class="l"', `<label class="l" for="${id}"`).replace(/<\/span>$/, '</label>')}${b}</div>`;
 }
 /** form = { title, sub, v:{}, groups:()=>[{h, rows:[field|[fields]], more}], save(v), button, back } */
-function openForm(form) { S.form = form; const m = $('#main');
+function openForm(form) { S.form = form; form.from = { bed: form.rq?.p.bed ? null : form.v.bed, planned: form.rq?.p.planned ? null : form.v.planned }; const m = $('#main');
   m.innerHTML = `<div class="row" style="justify-content:space-between"><h2>${esc(form.title)}</h2><button class="btn link" data-a="back">Cancel</button></div><p class="note" style="margin-bottom:12px">${esc(form.sub || '')}</p><form id="form" novalidate><div id="groups"></div><div class="msg" id="fmsg" role="alert"></div><div class="stick"><button class="btn pri" id="save">${esc(form.button)}</button></div></form>`;
   form.open = {}; paint();
 }
@@ -357,6 +398,9 @@ function paint() {
   const grid = r => Array.isArray(r) ? `<div class="${r.length === 3 ? 'three' : 'two'}">${r.map(f => fieldHTML(f, fm.v[f.h] ?? '')).join('')}</div>` : r.html ? r.html : fieldHTML(r, fm.v[r.h] ?? '');
   $('#groups').innerHTML = fm.groups(fm.v).map(g => g.more ? `<fieldset><details data-h="${esc(g.h)}" ${fm.open[g.h] ? 'open' : ''}><summary>${esc(g.h)}</summary>${g.rows.filter(Boolean).map(grid).join('')}</details></fieldset>` : `<fieldset><div class="h">${esc(g.h)}</div>${g.rows.filter(Boolean).map(grid).join('')}</fieldset>`).join('');
 }
+/* [lowest, highest, unusual below, unusual above]. The server holds the same outer limits. */
+const LIM = { 'Age': [0, 120, 0, 100], 'Depth to space or nerve (cm)': [.5, 20, 2, 10], 'Mark at skin (cm)': [0, 40, 3, 20], 'Rate (ml/hr)': [0, 50, 0, 15], 'Bolus (ml)': [0, 50, 0, 30], 'Lockout (min)': [0, 240, 5, 60], 'Rate now (ml/hr)': [0, 50, 0, 15] };
+function odd(fs, v) { const bad = [], ask = []; fs.forEach(f => { const L = LIM[f.h], x = v[f.h]; if (!L || x === '' || x == null) return; const n = Number(x), t = `${f.l || f.h}: ${x}`; if (isNaN(n) || n < L[0] || n > L[1]) bad.push(`${t} is not possible (${L[0]} to ${L[1]})`); else if (n < L[2] || n > L[3]) ask.push(t); }); return { bad, ask }; }
 const fields = () => S.form.groups(S.form.v).flatMap(g => g.rows.filter(Boolean).flat()).filter(f => f.h);
 $('#main').addEventListener('input', e => { const h = e.target.dataset?.f; if (!h || !S.form) return; S.form.v[h] = e.target.value; e.target.closest('.f')?.classList.remove('miss'); if ($('#inside')) $('#inside').innerHTML = inside(S.form.v); });
 $('#main').addEventListener('change', e => { const h = e.target.dataset?.f; if (h && S.form && (e.target.tagName === 'SELECT' || h === 'Inserted on')) { S.form.change?.(h, S.form.v); paint(); } });
@@ -366,24 +410,32 @@ $('#main').addEventListener('submit', async e => {
   const miss = fs.filter(f => f.need && (v[f.h] === undefined || v[f.h] === '' || (Array.isArray(v[f.h]) && !v[f.h].length)));
   if (miss.length) { miss.forEach(f => document.querySelector(`[data-w="${CSS.escape(f.h)}"]`)?.classList.add('miss')); document.querySelectorAll('.f.miss').forEach(x => { const d = x.closest('details'); if (d) d.open = true; }); $('#fmsg').textContent = `${miss.length} answer${miss.length > 1 ? 's' : ''} still needed: ${miss.map(f => (f.l || f.h).replace(/\?$/, '')).join(', ')}.`; document.querySelector('.f.miss').scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
   const d = {}; fs.forEach(f => { let x = v[f.h]; if (x === undefined) x = ''; d[f.h] = Array.isArray(x) ? x.join(' | ') : (f.type === 'num' || f.type === 'scale' || f.number) && x !== '' ? Number(x) : typeof x === 'string' ? x.trim() : x; });
+  const o = odd(fs, v), sig = o.ask.join(', ');
+  if (o.bad.length) { $('#fmsg').textContent = 'Please check. ' + o.bad.join('. ') + '.'; return; }
+  if (sig && fm.sureOf !== sig) { fm.sureOf = sig; $('#fmsg').textContent = `Unusual: ${sig}. If it is right, tap ${fm.button} again.`; return; }
   $('#save').disabled = true; $('#fmsg').textContent = '';
-  fm.key = fm.key || uid();
-  try { await fm.save(d, v); S.form = null; if (S.token) go('today'); } catch (err) { if ($('#fmsg')) { $('#fmsg').textContent = err.message; $('#save').disabled = false; } }
+  fm.key = fm.key || uid(); if (fm.rq) drop(fm.rq);
+  try { await fm.save(d, v); S.form = null; if (S.token) go('today'); } catch (err) { if (fm.rq && !err.auth) store.set('queue', [...store.get('queue', []).filter(x => x.p.key !== fm.rq.p.key), { ...fm.rq, error: err.message }]);
+    if ($('#fmsg')) { $('#fmsg').textContent = err.message; $('#save').disabled = false; if (err.dup) $('#fmsg').insertAdjacentHTML('beforeend', `<div class="row" style="margin-top:10px">${S.data.cases.some(c => c['Case ID'] === err.dup.id) ? `<button type="button" class="btn" data-a="one" data-id="${esc(err.dup.id)}">Open ${esc(err.dup.id)}</button>` : ''}${err.dup.hard ? '' : '<button type="button" class="btn" data-a="sure">It is a second catheter, add it</button>'}</div>`); } }
 });
 
 /* Labour epidurals get the same day or the next day, nothing later. */
 const days = lab => lab ? [0, 1] : [1, 2, 3, 4];
-const labFix = v => { if (isLab(v['Technique'])) { const m = labMax(v['Inserted on'] || today()); if (!v['Planned removal'] || v['Planned removal'] > m || v['Planned removal'] < v['Inserted on']) v['Planned removal'] = m; } };
+const labFix = v => { if (!isObs(v)) v['Reason for longer stay'] = ''; if (isCap(v)) { const m = labMax(v['Inserted on'] || today()); if (!v['Planned removal'] || v['Planned removal'] > m || v['Planned removal'] < v['Inserted on']) v['Planned removal'] = m; } };
 /* start: only what the round, the removal and the dashboard need is on show. The rest waits under "More details". */
+const person = n => { const k = x => String(x || '').toLowerCase().replace(/^dr\.?\s+/, '').replace(/[^a-z]/g, ''); return (S.data.doctors || []).find(d => k(d) === k(n)) || n || ''; };
+const ELSE = 'Someone not on this list', SURGEON = 'Surgeon';
 function vStart() {
-  const L = S.data.lists, t = S.arg || {}, ed = t.edit, th = !!t.caseId;
-  const v = ed ? { ...ed, 'Event at insertion': (ed['Event at insertion'] || '').split(' | ').filter(Boolean) } : { 'Inserted on': t.date || today(), 'Inserted at': th ? '' : clock(), 'Theatre case ID': t.caseId || '', 'Hospital number': t.hospitalNumber || '', 'Age': /^(mo|d|w)/i.test(t.ageUnit || '') ? 0 : t.age || '',
+  const L = S.data.lists, t = S.arg || {}, ed = t.edit, th = !!t.caseId, rq = t.rq;
+  const v = rq ? { ...rq.p.data, 'Event at insertion': (rq.p.data['Event at insertion'] || '').split(' | ').filter(Boolean), _date: 1 } : ed ? { ...ed, 'Event at insertion': (ed['Event at insertion'] || '').split(' | ').filter(Boolean) } : { 'Inserted on': t.date || today(), 'Inserted at': th ? '' : clock(), 'Theatre case ID': t.caseId || '', 'Hospital number': t.hospitalNumber || '', 'Age': /^(mo|d|w)/i.test(t.ageUnit || '') ? 0 : t.age || '',
     'Sex': L['Sex'].includes(t.sex) ? t.sex : '', 'Surgery or indication': t.procedure || '', 'Surgery group': guess((t.procedure || '') + ' ' + (t.specialty || '')), 'Technique': t.kind === 'Epidural catheter' ? (/obst/i.test(t.specialty) ? '' : 'Epidural (surgical)') : t.kind === 'PCA' ? 'IV PCA' : '', 'Attempts': t.attempts || '', 'Open or keyhole': /robot|lap|vats|scop/i.test(t.approach || '') ? 'Keyhole or robotic' : /open/i.test(t.approach || '') ? 'Open' : '', 'Event at insertion': [] };
-  if (!ed) prefill(v);
+  if (!ed && !rq) { prefill(v); v['Inserted by'] = th ? person(t.doctor) : S.me.role === 'Pain nurse' ? '' : S.me.name; }
+  if (isIV(v['Technique']) && v['Mark at skin (cm)'] === 0) v['Mark at skin (cm)'] = '';
+  const placers = [...new Set([...(S.data.doctors || []), v['Inserted by'] || '', SURGEON, ELSE])].filter(Boolean);
   const carried = th ? ['Age', 'Sex', 'Surgery or indication', 'Surgery group', 'Technique'].filter(k => v[k] !== '') : [], last = v => store.get('last', {})[v['Technique']];
   const other = v => ['Drug', 'Added drug', 'Blood thinner'].some(k => /^Other/.test(v[k] || ''));
   openForm({ title: ed ? 'Edit ' + ed['Case ID'] : 'Start a catheter or PCA', sub: th ? `From theatre, ${nice(t.date)}: ${[v['Age'] !== '' ? v['Age'] + ' y' : '', v['Sex'], v['Surgery or indication'], t.kind, t.blocks ? 'block: ' + t.blocks : ''].filter(Boolean).join(', ')}.` : 'Initials and bed only. No names.', button: ed ? 'Save changes' : 'Add to the register', v,
-    groups: v => { const T = v['Technique'], iv = isIV(T), lab = /abour/.test(T), ins = v['Inserted on'] || today(), gone = (v['Event at insertion'] || []).includes('Abandoned'), epi = isEpi(T) && !gone, caud = isCaudal(T) && !gone, full = epi || caud, neur = T && isNeur(fam(T)), drugs = L['Drug'].filter(d => /Other/.test(d) || (/IV$/.test(d) === iv));
+    rq, groups: v => { const T = v['Technique'], iv = isIV(T), lab = /abour/.test(T), cap = isCap(v), ins = v['Inserted on'] || today(), gone = (v['Event at insertion'] || []).includes('Abandoned'), epi = isEpi(T) && !gone, caud = isCaudal(T) && !gone, full = epi || caud, neur = T && isNeur(fam(T)), drugs = L['Drug'].filter(d => /Other/.test(d) || (/IV$/.test(d) === iv));
       const who = { 'Age': F('Age', 'num', { max: 120 }), 'Sex': F('Sex', 'pills', { o: L['Sex'] }), 'Surgery or indication': F('Surgery or indication', 'text'), 'Surgery group': F('Surgery group', 'pills', { o: L['Surgery group'] }), 'Technique': F('Technique', 'select', { o: L['Technique'], show: SHORT, l: 'Catheter or PCA' }) };
       const ask = k => carried.includes(k) ? null : who[k], note = F('Notes', 'area', { need: other(v), l: other(v) ? 'Name the other drug' : 'Notes' });
       const kit = need => F('Kit', 'pills', { o: L['Kit'], need }), how = need => F('Delivery', 'pills', { o: L['Delivery'], l: 'How it is run', show: HOW(v), need }), pump = need => v['Delivery'] === BOLUS ? null : F('Pump', 'pills', { o: L['Pump'].filter(x => !need || x !== 'None'), need });
@@ -393,24 +445,28 @@ function vStart() {
           epi ? F('Level or space', 'pills', { o: lab ? L['Level'].filter(x => /^L/.test(x)) : L['Level'], l: 'Level' }) : null, full ? kit(true) : null, caud ? F('Mark at skin (cm)', 'num', { max: 40, hint: 'mark on the catheter' }) : null,
           epi ? [v['Depth not measured'] ? null : F('Depth to space or nerve (cm)', 'num', { max: 20, l: 'Depth to space (cm)', hint: 'skin to space' }), F('Mark at skin (cm)', 'num', { max: 40, hint: 'mark on the catheter' })].filter(Boolean) : null,
           epi && !lab ? F('Depth not measured', 'pills', { o: ['Placed by the surgeon'], l: 'No depth to give?', need: false }) : null,
-          epi ? { html: `<p class="note" id="inside" role="status" style="margin:0 0 14px">${inside(v)}</p>` } : null] },
+          epi ? { html: `<p class="note" id="inside" role="status" style="margin:0 0 14px">${inside(v)}</p>` } : null,
+          F('Inserted by', 'select', { o: placers, l: iv ? 'Who started it?' : 'Who placed it?' }), v['Inserted by'] === ELSE ? F('placer', 'text', { l: 'Their name', max: 60 }) : null] },
         { h: 'Drug and plan', rows: [last(v) && !v['Drug'] ? { html: `<div class="f"><button type="button" class="btn" data-a="same">Same as your last ${esc(T)}: ${esc(rx({ 'Rate (ml/hr)': '', 'Bolus (ml)': '', 'Lockout (min)': '', ...last(v) }))}</button></div>` } : null, F('Drug', 'pills', { o: drugs }), neur ? F('Added drug', 'pills', { o: L['Added drug'], need: false, hint: 'if any' }) : null,
           full ? how(true) : null, full ? pump(true) : null,
           [F('Rate (ml/hr)', 'num', { need: false }), F('Bolus (ml)', 'num', { need: false }), F('Lockout (min)', 'num', { need: false })], F('Blood thinner', 'pills', { o: L['Blood thinner'], l: 'Blood thinner now or planned' }), other(v) ? note : null,
-          { html: `<div class="f" data-w="Planned removal"><span class="l">Planned removal${lab ? ' <i>by the next day at the latest</i>' : ''}</span><div class="pills" style="margin-bottom:8px">${days(lab).map(n => `<button type="button" class="pill ${v['Planned removal'] === addDays(ins, n) ? 'on' : ''}" aria-pressed="${v['Planned removal'] === addDays(ins, n)}" data-a="plan" data-n="${n}">${n ? 'Day ' + n : 'Same day'}, ${wday(addDays(ins, n))}</button>`).join('')}</div>${lab ? '' : v['Planned removal'] && !days(lab).some(n => v['Planned removal'] === addDays(ins, n)) || v._date ? `<input type="date" aria-label="Planned removal date" data-f="Planned removal" min="${ins}" value="${esc(v['Planned removal'] || '')}">` : '<button type="button" class="btn link" data-a="otherday">Another day</button>'}</div>`, h: 'Planned removal', type: 'date', need: true }] },
+          isObs(v) ? F('Reason for longer stay', 'pills', { o: LONGER, need: false, l: 'Staying beyond the next day? Say why' }) : null,
+          { html: `<div class="f" data-w="Planned removal"><span class="l">Planned removal${cap ? ' <i>by the next day at the latest</i>' : ''}</span><div class="pills" style="margin-bottom:8px">${days(cap).map(n => `<button type="button" class="pill ${v['Planned removal'] === addDays(ins, n) ? 'on' : ''}" aria-pressed="${v['Planned removal'] === addDays(ins, n)}" data-a="plan" data-n="${n}">${n ? 'Day ' + n : 'Same day'}, ${wday(addDays(ins, n))}</button>`).join('')}</div>${cap ? '' : v['Planned removal'] && !days(cap).some(n => v['Planned removal'] === addDays(ins, n)) || v._date ? `<input type="date" aria-label="Planned removal date" data-f="Planned removal" min="${ins}" value="${esc(v['Planned removal'] || '')}">` : '<button type="button" class="btn link" data-a="otherday">Another day</button>'}</div>`, h: 'Planned removal', type: 'date', need: true }] },
         carried.length ? { h: 'Correct what came from theatre', more: true, rows: carried.map(k => who[k]) } : null,
         { h: 'More details, only if useful', more: true, rows: [iv || full ? null : [F('Level or space', 'text', { need: false, ph: 'e.g. T5' }), F('Mark at skin (cm)', 'num', { max: 40, need: false })], iv || full ? null : kit(false), [th ? F('Inserted on', 'date', { max: today() }) : null, F('Inserted at', 'time', { need: false })].filter(Boolean), lab ? F('Epidural requested at', 'time', { need: false }) : null,
           full ? null : how(false), full ? null : pump(false), F('Block working', 'pills', { o: L['Block working'], need: false, l: iv ? 'Comfortable before leaving recovery' : 'Block working before handover' }), iv ? null : F('Attempts', 'pills', { o: [1, 2, 3, 4], show: { 4: '4 or more' }, l: 'Skin punctures', need: false, number: true }), iv || full ? null : F('Depth to space or nerve (cm)', 'num', { need: false }),
-          F('Open or keyhole', 'pills', { o: L['Open or keyhole'], need: false }), F('Inserted by', 'text', { need: false, l: 'Inserted by, if not you' }), F('Theatre case ID', 'text', { need: false, hint: 'from the case registry' }), other(v) ? null : note] }].filter(Boolean); },
+          F('Open or keyhole', 'pills', { o: L['Open or keyhole'], need: false }), F('Theatre case ID', 'text', { need: false, hint: 'from the case registry' }), other(v) ? null : note] }].filter(Boolean); },
     change: (h, v) => { if (h === 'Event at insertion' || h === 'Delivery') { if (v['Delivery'] === BOLUS) v['Pump'] = ''; } if (h === 'Depth not measured' && v[h]) v['Depth to space or nerve (cm)'] = ''; if (h === 'Technique') { v['Drug'] = ''; v['Level or space'] = ''; v['Kit'] = ''; v['Depth not measured'] = ''; v['Other position'] = ''; if (isCaudal(v['Technique'])) v['Depth to space or nerve (cm)'] = ''; prefill(v); v._date = 0; } labFix(v); },
     save: async d => {
+      if (d.placer) d['Inserted by'] = d.placer; delete d.placer; if (!isObs(d)) d['Reason for longer stay'] = '';
       if (isIV(d['Technique'])) { d['Side'] = 'Not applicable'; d['Mark at skin (cm)'] = 0; } else if (!d['Side']) d['Side'] = 'Midline';
       if (d['Delivery'] === BOLUS) d['Pump'] = 'None';
       if (d['Technique'] !== OTHER) d['Other position'] = '';
       const all = store.get('last', {}); all[d['Technique']] = Object.fromEntries(['Drug', 'Added drug', 'Delivery', 'Rate (ml/hr)', 'Bolus (ml)', 'Lockout (min)', 'Pump', 'Kit'].map(k => [k, d[k] ?? ''])); store.set('last', all);
+      /* Only what was changed on this form is sent, so a colleague's newer bed or date is never put back. */
+      if (ed) Object.keys(d).forEach(k => { if (String(d[k] ?? '') === String(ed[k] ?? '')) delete d[k]; });
       if (ed) return send('edit', { id: ed['Case ID'], data: d, key: S.form.key }, 'Changes saved.');
-      if (!d['Inserted by']) d['Inserted by'] = t.doctor || S.me.name;
-      const r = await send('start', { data: d, key: S.form.key }, 'Added to the register.');
+      const r = await send('start', { data: d, sure: !!S.form.sure, key: S.form.key }, 'Added to the register.');
       if (r.id) toast(`Added as ${r.id}.`);
     } });
 }
@@ -422,39 +478,75 @@ function prefill(v) { const T = v['Technique']; v['Side'] = !T ? '' : isIV(T) ? 
 function guess(s) { for (const [g, re] of [['Obstetric', /lscs|c(a?e)sar|labou?r|obst/i], ['Knee arthroplasty', /\btkr|\btka|knee (repl|arthro)/i], ['Hip and femur', /\bhip|femur|femoral|\bthr\b|\btha\b|pfn|hemiarthro/i], ['Spine', /spin|lamin|tlif|disc|scolio/i], ['Cardiac', /cabg|cardi|valve|\bavr|\bmvr|sternot/i], ['Thoracic and breast', /thora|vats|lobect|lung|breast|mastec|rib/i], ['Limb and trauma', /fract|\borif|amput|ortho|shoulder|humer|tibia|ankle|foot|hand|radius|plastic|vascular/i], ['Abdominal and pelvic', /lap|abdom|gastr|colect|hepat|liver|whipple|pancrea|hyster|nephr|renal|kidney|prostat|cyst|hernia|urol|gyna|surg|onco/i]]) if (re.test(s)) return g; return ''; }
 
 /* review: five taps when all is well. "None of these" is a statement that the patient is awake, the site is clean and there are no side effects. */
+/* What somebody has to act on, worked out as the person taps. */
+function severe(c, v, prev) { const s = S.data.settings, n = x => x === '' || x == null ? null : Number(x), ok = v.can !== 'No', neu = isNeur(c._family), m = n(v[P.motor]), was = prev ? n(prev[P.motor]) : null, sed = isIV(c['Technique']) || v.can === 'No' || (v.ev || []).includes('Drowsy') ? n(v[P.sed]) : 0, why = [];
+  if (neu && m !== null && (m >= 2 || (was !== null && m > was))) why.push(`leg weakness ${m}${was !== null && m > was ? ', increasing' : ''}`); if (neu && (v.ev || []).includes('Unexpected numbness')) why.push('unexpected numbness'); if (sed >= 2) why.push(`sedation ${sed}`);
+  const urgent = why.length > 0; if (ok && n(v[P.rest]) !== null && n(v[P.rest]) >= s.alertRest) why.push(`pain ${v[P.rest]} at rest`); if (ok && n(v[P.move]) !== null && n(v[P.move]) >= s.alertMove) why.push(`pain ${v[P.move]} moving`);
+  return { urgent, any: why.length > 0, why, weak: neu && /weakness|numbness/.test(why.join()) }; }
+const WEAK = 'Stop the epidural infusion and leave the catheter in. <b class="duty">Escalate to Consultant Anaesthetist on Duty</b> Consider an urgent MRI if it is not improving.';
+/* The blood thinner stays as recorded unless someone taps Changed. */
+const thinRow = v => ({ html: `<div class="f"><span class="l">Blood thinner</span><div class="row" style="justify-content:space-between;align-items:center"><span>${esc(v._was || 'None')}${v._was && v._was !== 'None' ? ', as recorded' : ' recorded'}</span><button type="button" class="btn" data-a="thin">Changed</button></div></div>` });
 function vReview() {
-  const fix = S.arg.fix, c = byId(fix ? S.arg.id : S.arg), L = S.data.lists, iv = isIV(c['Technique']), limb = !iv && c._family !== 'Chest wall and truncal', h = +clock().slice(0, 2);
+  const fix = S.arg.fix, rq = S.arg.rq, old = fix || rq?.p.data, c = byId(old ? S.arg.id : S.arg), L = S.data.lists, iv = isIV(c['Technique']), limb = !iv && c._family !== 'Chest wall and truncal', h = +clock().slice(0, 2);
   const EV = ['Low blood pressure', 'Nausea or vomiting', 'Itching', 'Pump fault', 'Rescue analgesia'].concat(iv ? [] : ['Unexpected numbness']), change = v => /Adjust|Top up|Re-site|Change|Escalate/.test(v['Plan'] || '');
   const sed = v => iv || v.can === 'No', has = (v, x) => (v.ev || []).includes(x);
-  const was = fix && { ...fix, 'Kind of rescue': (fix['Kind of rescue'] || '').split(' | ').filter(Boolean), can: fix[P.rest] === '' ? 'No' : 'Yes', ev: [...EV.filter(e => fix[e] === 'Yes'), ...(!iv && fix[P.rest] !== '' && fix[P.sed] > 0 ? ['Drowsy'] : []), ...(!iv && fix['Site check'] && fix['Site check'] !== 'Clean' ? ['Site problem'] : [])] };
+  const was = old && { ...old, _was: c['Blood thinner'], _thin: rq?.p.thinner ? 1 : 0, thinner: rq?.p.thinner || c['Blood thinner'], bed: rq?.p.bed || c['Ward or bed'], planned: rq?.p.planned || c['Planned removal'], 'Kind of rescue': (old['Kind of rescue'] || '').split(' | ').filter(Boolean), can: old[P.rest] === '' ? 'No' : 'Yes', ev: [...EV.filter(e => old[e] === 'Yes'), ...(!iv && old[P.rest] !== '' && old[P.sed] > 0 ? ['Drowsy'] : []), ...(!iv && old['Site check'] && old['Site check'] !== 'Clean' ? ['Site problem'] : [])] };
   if (was && !was.ev.length) was.ev = ['None of these'];
-  openForm({ title: `${fix ? 'Correct review of' : 'Review'} ${label(c)}, bed ${c['Ward or bed']}`, sub: fix ? `Saved ${nice(fix.Date)} ${fix.Time} by ${fix['Reviewed by']}. The old and new answers are both kept in the edit log.` : `${cath(c)}, day ${gap(c['Inserted on'], today())}. ${changed(c) ? 'Last change: ' + changed(c) : rx(c)}`, button: fix ? 'Save correction' : 'Save review',
-    v: was || { 'Date': today(), 'Time': clock(), 'Round': h >= 6 && h < 12 ? 'Morning' : h >= 12 && h < 20 ? 'Evening' : 'Night or call', bed: c['Ward or bed'], planned: c['Planned removal'], ev: [], can: 'Yes' },
-    groups: v => [
+  const prev = v => c._reviews.filter(r => r !== fix && r.Date + r.Time < v['Date'] + (v['Time'] || '')).pop(), sv = v => severe(c, v, prev(v));
+  openForm({ rq, title: `${fix ? 'Correct review of' : 'Review'} ${label(c)}, bed ${c['Ward or bed']}`, sub: fix ? `Saved ${nice(fix.Date)} ${fix.Time} by ${fix['Reviewed by']}. The old and new answers are both kept in the edit log.` : `${cath(c)}, day ${gap(c['Inserted on'], today())}. ${changed(c) ? 'Last change: ' + changed(c) : rx(c)}`, button: fix ? 'Save correction' : 'Save review',
+    v: was || { 'Date': today(), 'Time': clock(), 'Round': h >= 6 && h < 12 ? 'Morning' : h >= 12 && h < 20 ? 'Evening' : 'Night or call', bed: c['Ward or bed'], planned: c['Planned removal'], ev: [], can: 'Yes', _was: c['Blood thinner'], thinner: c['Blood thinner'] },
+    groups: v => { const x = sv(v); return [
       { h: 'Pain', rows: [...(v.can === 'Yes' ? [F(P.rest, 'scale', { l: 'At rest' }), F(P.move, 'scale', { l: 'Moving, coughing or deep breath' })] : []), F('can', 'pills', { l: 'Could the patient give a score?', o: ['Yes', 'No'], show: { No: 'No, asleep or unable' } })] },
       { h: 'Safety', rows: [limb ? F(P.motor, 'pills', { l: isNeur(c._family) ? 'Leg weakness' : 'Limb weakness', o: [0, 1, 2, 3], show: { 0: '0 full power', 1: '1 mild', 2: '2 marked', 3: '3 cannot move' }, number: true }) : null, sed(v) ? F(P.sed, 'pills', { l: 'Sedation', o: [0, 1, 2, 3], show: { 0: '0 awake, or asleep and easy to rouse', 1: '1 drowsy, easy to rouse', 2: '2 cannot stay awake', 3: '3 cannot be roused' }, number: true }) : null,
         F('ev', 'multi', { l: 'Any of these?', o: ['None of these', ...EV.slice(0, 3), ...(sed(v) ? [] : ['Drowsy']), ...EV.slice(3), ...(iv ? [] : ['Site problem'])], show: { 'None of these': iv ? 'None of these' : sed(v) ? 'None, site clean' : 'None: awake, site clean', 'Low blood pressure': 'Low blood pressure, treated', 'Rescue analgesia': 'Needed rescue' } }),
         has(v, 'Rescue analgesia') ? F('Kind of rescue', 'multi', { o: L['Kind of rescue'].filter(x => !iv || !/Catheter|PCA/.test(x)), l: 'What rescue?', show: { 'Repeated boluses': 'Repeated boluses: 2 or more unplanned in 24 hours' }, hint: 'not regular medicines or planned boluses' }) : null,
-        !sed(v) && has(v, 'Drowsy') ? F(P.sed, 'pills', { l: 'How drowsy?', o: [1, 2, 3], show: { 1: '1 easy to rouse', 2: '2 cannot stay awake', 3: '3 cannot be roused' }, number: true }) : null, has(v, 'Site problem') ? F('Site check', 'pills', { o: L['Site check'].filter(x => x !== 'Clean'), l: 'Catheter site' }) : null] },
-      { h: 'Plan', rows: [F('Plan', 'pills', { o: L['Plan'], l: 'What next?' }), v.can === 'No' || change(v) ? F('Action taken', 'text', { l: v.can === 'No' ? 'Why no score, and what was done' : 'What was done', hint: change(v) ? 'write the new setting' : '', ph: 'e.g. rate 5 to 7 ml/hr' }) : null, v['Plan'] === 'Adjust' ? F('Rate now (ml/hr)', 'num', { max: 30, need: false, hint: 'if you changed it' }) : null] },
-      { h: fix ? 'Date, time or a note' : isLab(c['Technique']) ? 'Bed, date or a note' : 'Bed, date, planned removal or a note', more: true, rows: [fix ? null : isLab(c['Technique']) ? F('bed', 'text', { l: 'Ward or bed' }) : [F('bed', 'text', { l: 'Ward or bed' }), F('planned', 'date', { l: 'Planned removal', need: false })], [F('Date', 'date', { max: today() }), F('Time', 'time')], F('Round', 'pills', { o: L['Round'] }), F('Function goal', 'pills', { o: L['Function goal'], l: 'Could they do today\'s activity?', need: false }), v.can === 'No' || change(v) ? null : F('Action taken', 'text', { need: false, l: 'Note' })] }],
-    save: (d, v) => { const ev = d.ev.split(' | '), data = { ...d }; ['ev', 'can', 'bed', 'planned'].forEach(k => delete data[k]); EV.forEach(e => data[e] = ev.includes(e) ? 'Yes' : 'No'); if (data['Rescue analgesia'] === 'No') data['Kind of rescue'] = ''; if (data['Plan'] !== 'Adjust') data['Rate now (ml/hr)'] = '';
+        !sed(v) && has(v, 'Drowsy') ? F(P.sed, 'pills', { l: 'How drowsy?', o: [1, 2, 3], show: { 1: '1 easy to rouse', 2: '2 cannot stay awake', 3: '3 cannot be roused' }, number: true }) : null, has(v, 'Site problem') ? F('Site check', 'pills', { o: L['Site check'].filter(x => x !== 'Clean'), l: 'Catheter site' }) : null,
+        iv || fix ? null : v._thin ? F('thinner', 'pills', { l: 'Blood thinner now', o: L['Blood thinner'] }) : thinRow(v)] },
+      x.any ? { h: 'Act on this', rows: [{ html: `<div class="act"><p><b>${esc(x.why.join(', ').replace(/^./, z => z.toUpperCase()))}.</b> ${x.weak ? WEAK : x.urgent ? 'Do not leave the patient alone. Call the anaesthetist.' : ''}</p></div>` }] } : null,
+      { h: 'Plan', rows: [F('Plan', 'pills', { o: L['Plan'], l: 'What next?' }), v.can === 'No' || change(v) || x.any ? F('Action taken', 'text', { need: v.can === 'No' || change(v), l: v.can === 'No' ? 'Why no score, and what was done' : 'What was done', hint: change(v) ? 'write the new setting' : v.can === 'No' ? '' : 'optional', ph: 'e.g. rate 5 to 7 ml/hr' }) : null, v['Plan'] === 'Adjust' ? F('Rate now (ml/hr)', 'num', { max: 30, need: false, hint: 'if you changed it' }) : null] },
+      { h: fix ? 'Date, time or a note' : isCap(c) ? 'Bed, date or a note' : 'Bed, date, planned removal or a note', more: true, rows: [fix ? null : isCap(c) ? F('bed', 'text', { l: 'Ward or bed' }) : [F('bed', 'text', { l: 'Ward or bed' }), F('planned', 'date', { l: 'Planned removal', need: false })], [F('Date', 'date', { max: today() }), F('Time', 'time')], F('Round', 'pills', { o: L['Round'] }), F('Function goal', 'pills', { o: L['Function goal'], l: 'Could they do today\'s activity?', need: false }), v.can === 'No' || change(v) || (old && x.any) ? null : F('Action taken', 'text', { need: false, l: 'Note' })] }].filter(Boolean); },
+    save: (d, v) => { const ev = d.ev.split(' | '), data = { ...d }; ['ev', 'can', 'bed', 'planned', 'thinner'].forEach(k => delete data[k]);
+      EV.forEach(e => data[e] = ev.includes(e) ? 'Yes' : 'No'); if (data['Rescue analgesia'] === 'No') data['Kind of rescue'] = ''; if (data['Plan'] !== 'Adjust') data['Rate now (ml/hr)'] = '';
       if (data[P.sed] === undefined) data[P.sed] = 0; if (!iv && !data['Site check']) data['Site check'] = 'Clean';
       if (fix) { [P.rest, P.move].forEach(k => { if (data[k] === undefined) data[k] = ''; }); return send('fixReview', { id: c['Case ID'], row: fix._row, at: fix['Entered at'], data, key: S.form.key }, 'Review corrected.'); }
-      return send('review', { id: c['Case ID'], data, bed: d.bed, planned: d.planned, key: S.form.key }, 'Review saved.'); } });
+      /* Bed and date go only if they were changed on this form, so a colleague's newer ones are never put back. */
+      const o = S.form.from; return send('review', { id: c['Case ID'], data, bed: d.bed !== o.bed ? d.bed : '', planned: d.planned && d.planned !== o.planned ? d.planned : '', thinner: v._thin && d.thinner !== c['Blood thinner'] ? d.thinner : '', key: S.form.key }, 'Review saved.'); } });
 }
 const byId = id => S.data.cases.find(c => c['Case ID'] === id);
 
 /* removal */
 function vEnd() {
-  const fix = !!S.arg.fix, c = byId(fix ? S.arg.id : S.arg), L = S.data.lists, iv = isIV(c['Technique']), lab = /abour/.test(c['Technique']), thin = c['Blood thinner'] && c['Blood thinner'] !== 'None';
-  openForm({ title: `${fix ? 'Correct ' + (iv ? 'stopping' : 'removal') : iv ? 'Stop' : 'Remove'}: ${label(c)}, bed ${c['Ward or bed']}`, sub: fix ? 'The old and new answers are both kept in the edit log.' : `${cath(c)}, day ${gap(c['Inserted on'], today())}.${thin ? ' On ' + c['Blood thinner'] + ': check the time since the last dose before removal.' : ''}`, button: fix ? 'Save correction' : 'Save and close',
-    v: fix ? { ...c, 'Complications': (c['Complications'] || '').split(' | ').filter(Boolean) } : { 'Ended on': today(), 'Ended at': clock(), 'Complications': [] },
+  const fix = !!S.arg.fix, rq = S.arg.rq, c = byId(fix || rq ? S.arg.id : S.arg), neu = isNeur(c._family), AWAY = 'Transferred or discharged with it', on = v => v._thin ? v['Blood thinner'] : c['Blood thinner'], isThin = v => !iv && v['Reason for ending'] !== AWAY && on(v) && on(v) !== 'None', L = S.data.lists, iv = isIV(c['Technique']), lab = /abour/.test(c['Technique']), thin = c['Blood thinner'] && c['Blood thinner'] !== 'None';
+  const src = fix ? c : rq?.p.data;
+  openForm({ rq, title: `${fix ? 'Correct ' + (iv ? 'stopping' : 'removal') : iv ? 'Stop' : 'Remove'}: ${label(c)}, bed ${c['Ward or bed']}`, sub: fix ? 'The old and new answers are both kept in the edit log.' : `${cath(c)}, day ${gap(c['Inserted on'], today())}.${thin ? ' On ' + c['Blood thinner'] + ': check the time since the last dose before removal.' : ''}`, button: fix ? 'Save correction' : 'Save and close',
+    v: src ? { ...src, _was: c['Blood thinner'], _thin: rq && src['Blood thinner'] !== c['Blood thinner'] ? 1 : 0, 'Blood thinner': src['Blood thinner'] || c['Blood thinner'], 'Complications': (src['Complications'] || '').split(' | ').filter(Boolean) } : { 'Ended on': today(), 'Ended at': clock(), 'Complications': [], _was: c['Blood thinner'], 'Blood thinner': c['Blood thinner'] },
     groups: v => [
-      { h: iv ? 'Stopping' : 'Removal', rows: [thin && !iv ? F('Blood thinner gap checked', 'pills', { o: ['Yes', 'No'], l: 'Time since last blood thinner dose checked?' }) : null, F('Reason for ending', 'pills', { o: L['Reason for ending'], l: 'Why did it end?' }), iv ? null : F('Tip', 'pills', { o: L['Tip'].filter(x => x !== 'No catheter'), l: 'Catheter tip' })] },
+      { h: iv ? 'Stopping' : 'Removal', rows: [F('Reason for ending', 'pills', { o: L['Reason for ending'], l: 'Why did it end?' }),
+        v['Reason for ending'] === AWAY ? { html: '<p class="note" style="margin:0 0 14px"><b>This patient stays on a "Left with a catheter in" list</b>, with a call every day until it is confirmed out.</p>' } : null,
+        iv || v['Reason for ending'] === AWAY ? null : v._thin ? F('Blood thinner', 'pills', { l: 'Blood thinner now', o: L['Blood thinner'] }) : thinRow(v),
+        isThin(v) ? { html: '<p class="note" style="margin:0 0 14px"><b>On a blood thinner: check the timing before removal.</b></p>' } : null,
+        isThin(v) ? F('Blood thinner gap checked', 'pills', { o: ['Yes', 'No'], l: 'Time since last blood thinner dose checked?' }) : null,
+        iv || v['Reason for ending'] === AWAY ? null : F('Tip', 'pills', { o: L['Tip'].filter(x => x !== 'No catheter'), l: 'Catheter tip' })] },
       { h: 'Whole course', rows: [F('Complications', 'multi', { o: L['Complications'], l: 'Complications at any time' }), v['Complications'].length && !v['Complications'].includes('None') ? F('Worst severity', 'pills', { o: L['Worst severity'], hint: 'Serious opens a learning review' }) : null, F('Patient rating (0-10)', 'scale', { l: 'Patient\'s satisfaction with pain relief', hint: '0 not at all, 10 completely', need: false }), lab ? F('Mode of birth', 'pills', { o: L['Mode of birth'], need: false }) : null, lab && v['Mode of birth'] === 'Caesarean' ? F('Caesarean top-up', 'pills', { o: L['Caesarean top-up'], l: 'Epidural top-up for caesarean', need: false }) : null] },
       { h: 'Date, time, who removed it or a note', more: true, rows: [[F('Ended on', 'date', { max: today() }), F('Ended at', 'time', { need: false })], F('Removed by', 'pills', { o: L['Removed by'], need: false, l: iv ? 'Stopped by' : 'Removed by' }), F('Notes', 'text', { need: false, l: 'Note' })] }],
-    save: d => { if (iv) d['Tip'] = 'No catheter'; if (!thin || iv) d['Blood thinner gap checked'] = 'Not applicable'; return send(fix ? 'fixEnd' : 'end', { id: c['Case ID'], data: d, key: S.form.key }, fix ? 'Removal corrected.' : 'Closed.'); } });
+    save: (d, v) => { if (iv) d['Tip'] = 'No catheter'; if (d['Reason for ending'] === AWAY && !iv) d['Tip'] = 'Not checked'; if (!isThin(v)) d['Blood thinner gap checked'] = 'Not applicable'; return send(fix ? 'fixEnd' : 'end', { id: c['Case ID'], data: d, key: S.form.key }, fix ? 'Removal corrected.' : 'Closed.'); } });
+}
+/* leg power, the day after an epidural, spinal or caudal catheter comes out */
+function vPower() {
+  const c = byId(S.arg);
+  openForm({ title: `Leg power: ${label(c)}, bed ${c['Ward or bed']}`, sub: `${cath(c)}, out ${nice(c['Out confirmed on'] || c['Ended on'])}.${+c['Power check'] > 0 ? ' Last check: ' + c['Power check'] + '.' : ''}`, button: 'Save check', v: {},
+    groups: v => [{ h: 'Leg power now', rows: [F('result', 'pills', { l: 'Can they lift each leg straight off the bed?', o: ['0', '1', '2', '3', 'Left before check'], show: { 0: '0 full power', 1: '1 mild weakness', 2: '2 marked', 3: '3 cannot move', 'Left before check': 'Left hospital before the check' } })] },
+      +v.result > 0 ? { h: 'Act on this', rows: [{ html: `<div class="act"><p><b>Leg weakness after removal.</b> ${WEAK.replace(/^.*?\. /, '')}</p></div>` }] } : null,
+      { h: 'A note, only if useful', more: true, rows: [F('note', 'text', { need: false, l: 'Note' })] }].filter(Boolean),
+    save: d => send('power', { id: c['Case ID'], result: d.result, note: d.note, key: S.form.key }, 'Leg power saved.') });
+}
+/* the daily call to a patient who left with a catheter in */
+function vAway() {
+  const c = byId(S.arg);
+  openForm({ title: `Catheter call: ${label(c)}`, sub: `${c['Hospital number'] ? c['Hospital number'] + '. ' : ''}${cath(c)}, day ${gap(c['Inserted on'], today())}. Left ${nice(c['Ended on'])}${c['Planned removal'] ? ', planned out ' + nice(c['Planned removal']) : ''}.`, button: 'Save call', v: { on: today() },
+    groups: v => [{ h: 'Call', rows: [F('state', 'pills', { l: 'Is the catheter out?', o: ['Out', 'Still in', 'No answer'] }), v.state === 'Out' ? F('on', 'date', { l: 'Came out on', max: today() }) : null, v.state === 'Out' ? F('tip', 'pills', { l: 'Was the tip complete?', o: ['Intact', 'Not intact', 'Not checked'] }) : null,
+      v.state === 'Still in' ? F('problem', 'pills', { l: 'Any problem with pain, weakness, redness or leaking?', o: ['No', 'Yes'] }) : null, v.state === 'No answer' ? null : F('note', 'text', { l: v.problem === 'Yes' && v.state === 'Still in' ? 'What problem, and what was done' : v.tip === 'Not checked' && v.state === 'Out' ? 'Why could the tip not be checked?' : 'Note', need: (v.state === 'Still in' && v.problem === 'Yes') || (v.state === 'Out' && v.tip === 'Not checked') })] }],
+    save: d => d.state === 'No answer' ? send('away', { id: c['Case ID'], noAnswer: true, note: 'No answer', key: S.form.key }, 'No answer saved. The call stays on the list.') : send('away', { id: c['Case ID'], out: d.state === 'Out', on: d.on, tip: d.tip, problem: d.problem === 'Yes', note: d.note, key: S.form.key }, d.state === 'Out' ? 'Confirmed out.' : 'Call saved. Next call tomorrow.') });
 }
 /* follow-up call */
 function vCall() {
@@ -485,7 +577,7 @@ async function vMe(m) {
   if (S.me.role !== 'Administrator') return;
   try { const r = await call('people'); if (S.view !== 'me') return;
     const on = r.people.filter(p => p.active), off = r.people.filter(p => !p.active);
-    $('#ppl').innerHTML = `<h3>People at ${SITE}</h3><p class="note">Read a new code to the person yourself. It works once, within 7 days, and cancels their present PIN. Removing someone signs them out at once, and their past entries stay.</p><div class="card">${on.map(p => `<div class="person"><div>${esc(p.name)}<br><span class="note">${esc(p.role)}. ${p.hasPin ? 'Has a PIN' : 'No PIN yet'}</span></div>${p.role === 'Administrator' ? '' : `<div class="row"><button class="btn" data-a="code" data-x="${esc(p.name)}" ${p.hasPin ? 'data-has="1"' : ''}>New code</button><button class="btn" data-a="person" data-op="remove" data-x="${esc(p.name)}">Remove</button></div>`}</div>`).join('')}</div>
+    $('#ppl').innerHTML = `<p class="note">${r.lastCopy ? `Last nightly copy of the register: ${nice(r.lastCopy.slice(0, 10))}, ${r.lastCopy.slice(11, 16)}.${r.lastCopy.slice(0, 10) < addDays(today(), -1) ? ' <b style="color:var(--danger)">It is overdue. Open the register and choose Pain register, Set up the nightly copy.</b>' : ''}` : 'The nightly copy of the register has not been set up yet.'}</p><h3>People at ${SITE}</h3><p class="note">Read a new code to the person yourself. It works once, within 7 days, and cancels their present PIN. Removing someone signs them out at once, and their past entries stay.</p><div class="card">${on.map(p => `<div class="person"><div>${esc(p.name)}<br><span class="note">${esc(p.role)}. ${p.hasPin ? 'Has a PIN' : 'No PIN yet'}</span></div>${p.role === 'Administrator' ? '' : `<div class="row"><button class="btn" data-a="code" data-x="${esc(p.name)}" ${p.hasPin ? 'data-has="1"' : ''}>New code</button><button class="btn" data-a="person" data-op="remove" data-x="${esc(p.name)}">Remove</button></div>`}</div>`).join('')}</div>
     <h3>Add a person</h3><div class="card"><div class="f"><label class="l" for="pname">Full name, as it should appear</label><input id="pname" type="text" autocomplete="off" maxlength="60" placeholder="e.g. Dr A Kumar"></div><div class="row"><button class="btn pri" data-a="person" data-op="add" data-role="Doctor">Add as doctor</button><button class="btn pri" data-a="person" data-op="add" data-role="Pain nurse">Add as pain nurse</button></div></div>
     ${off.length ? `<details><summary>Removed (${off.length})</summary><div class="card">${off.map(p => `<div class="person"><div>${esc(p.name)}<br><span class="note">${esc(p.role)}</span></div><button class="btn" data-a="person" data-op="restore" data-x="${esc(p.name)}">Bring back</button></div>`).join('')}</div></details>` : ''}`;
   } catch (e) { $('#ppl').innerHTML = `<div class="banner">${esc(e.message)}</div>`; }
@@ -684,7 +776,7 @@ function grade(r){const k=r['Kind of rescue'],R=num(r.Rest),M=num(r.Moving);
 const ORD={b:3,a:2,g:1,x:0},NM={g:'Good',a:'Acceptable',b:'Not effective',x:'Review or score missing',n:'No review due'},COL={g:'var(--g)',a:'var(--a)',b:'var(--b)',x:'url(#hat)',n:'var(--none)'};
 function parse(reg,days){const by={},T=today();for(const r of rows(days))(by[r['Case ID']]??=[]).push(r);
  return rows(reg).map(r=>{const o={id:r['Case ID'],t:r.Technique,op:r['Surgery group'],side:r.Side,lv:LV.indexOf(r.Level),lvt:r.Level,in:dt(r['Inserted on']),ev:r['Event at insertion'],aban:/Abandoned/.test(r['Event at insertion']),dep:num(r.Depth),mark:num(r.Mark),how:r.Delivery,rate:num(r.Rate),pump:r.Pump,end:r['How it ended'],out:dt(r['Ended on']),why:r['Reason for ending'],rating:num(r.Rating),kit:r.Kit,nodep:r['Depth not measured'],comp:r.Complications,
-   plan:dt(r.Planned),drug:r.Drug,thin:r['Blood thinner'],att:num(r.Attempts),work:r['Block working'],sev:r['Worst severity'],tip:r.Tip,gap:r['Gap checked'],due:dt(r['Call due']),call:r['Call result'],birth:r['Mode of birth'],top:r['Caesarean top-up'],wait:num(r['Request to insertion']),by:r['Inserted by'],off:r['Closed by'],d:[]};
+   plan:dt(r.Planned),drug:r.Drug,thin:r['Blood thinner'],att:num(r.Attempts),work:r['Block working'],sev:r['Worst severity'],tip:r.Tip,gap:r['Gap checked'],due:dt(r['Call due']),away:r['Left with']=='Yes',pow:dt(r['Power due']),call:r['Call result'],birth:r['Mode of birth'],top:r['Caesarean top-up'],wait:num(r['Request to insertion']),by:r['Inserted by'],off:r['Closed by'],d:[]};
   o.oth=o.t==OTH;o.f=famOf(o.t);o.cau=o.t=='Caudal';if(o.oth)o.t=named(r['Other position']);o.epi=!o.oth&&/^(Epidural|Labour epidural)/.test(o.t);o.lab=o.f=='L';o.iv=o.f=='I';o.neu=o.epi||o.cau;o.ins=o.dep!=null&&o.mark!=null&&o.mark>=o.dep?+(o.mark-o.dep).toFixed(1):null;o.early=/Unplanned/.test(o.end);
   const R=(by[o.id]||[]).sort((a,b)=>(a.Date+a.Time<b.Date+b.Time?-1:1));o.revs=R;
   o.fault=/Came out/.test(o.why)||R.some(x=>/Leaking|Dislodged/.test(x['Site check']));o.pf=R.some(x=>x['Pump fault']=='Yes');
@@ -802,7 +894,7 @@ function head(){const c=count(PT),v=PV&&count(PV),r=roundOf(PT),rv=PV&&roundOf(P
 const DRAW={
 overview(){const nw=PT.filter(p=>!p.end),L=[],last=p=>p.revs.at(-1),add=(c,a,t,s)=>a.length&&L.push([c,a.length,t,s||(a.length==1?'Case ':'Cases ')+ids(a)]);
  add('b',nw.filter(p=>p.lab&&T0>p.in+DAY),'Labour epidural past the next day');add('b',PT.filter(p=>p.sev=='Serious'),'Serious complication in this period');
- add('b',nw.filter(p=>{const r=last(p);return r&&(num(r.Rest)>=4||num(r.Moving)>=7)}),'In place now with pain at the alert level');add('b',PT.filter(p=>p.due&&!p.call&&p.due<=T0),'Follow-up call due or overdue');
+ add('b',nw.filter(p=>{const r=last(p);return r&&(num(r.Rest)>=4||num(r.Moving)>=7)}),'In place now with pain at the alert level');add('b',PT.filter(p=>p.due&&p.due<=T0),'Follow-up call due or overdue');add('b',PT.filter(p=>p.away),'Left with the catheter in, not yet confirmed out');add('b',PT.filter(p=>p.pow!=null&&p.pow<=T0),'Leg power check due after removal');
  add('a',nw.filter(p=>!p.lab&&p.plan!=null&&p.plan<T0),'Past the planned removal date');add('a',nw.filter(p=>p.d.some(d=>d.s=='x'&&!d.q.length&&d.ms>=T0-DAY)),'Review missed yesterday');
  const sh=PT.filter(p=>p.epi&&p.ins!=null&&p.ins<4);add('a',sh,'Epidural with less than 4 cm in the space');const o=RAW.learn.filter(x=>x.s!='Done');add('a',o,'Learning point not closed',o.map(x=>x.t).join(', '));
  put('eye',L.length?`<ul class="eye">${L.slice(0,8).map(([c,n,t,s])=>`<li class="${c}"><b class="n">${n}</b><span><b>${t}</b><small>${esc(s)}</small></span></li>`).join('')}</ul>`:none('Nothing stands out in this period.'));
@@ -825,7 +917,7 @@ relief(){const h=(id,k,al,rgb)=>{const n=6,g=[...Array(n)].map(()=>Array(11).fil
 safety(){const R=RV(),S=[['Limb weakness',r=>num(r.Motor)>0,r=>!r.p.iv],['Nausea or vomiting',r=>r.Nausea=='Yes'],['Itching',r=>r.Itching=='Yes'],['Low blood pressure',r=>r['Low BP']=='Yes'],['Sedation 1 or more',r=>num(r.Sedation)>0],['Site not clean',r=>r['Site check']&&r['Site check']!='Clean',r=>!r.p.iv],['Unexpected numbness',r=>r.Numbness=='Yes',r=>!r.p.iv]].map(([l,f,q])=>{const a=q?R.filter(q):R,k=a.filter(f).length;return{l,v:a.length?k/a.length*100:0,txt:share(k,a.length),c:'v',t:`<b>${l}</b><br>${k} of ${a.length} reviews`}}).sort((a,b)=>b.v-a.v);put('ses',`Share of ${R.length} reviews. Weakness, site and numbness leave out IV PCA.`);put('se',bars(S,Math.max(10,S[0].v)));
  const c=PT.filter(p=>p.comp&&p.comp!='None'),e=ended().length;put('cps',`${c.length} of ${e} finished patients had one.`);put('cp',c.length?`<div class="leg"><span><i style="background:var(--O)"></i>Minor</span><span><i style="background:var(--a)"></i>Moderate</span><span><i style="background:var(--b)"></i>Serious</span></div><ul class="nl">${[...c.reduce((m,p)=>(p.comp.split(' | ').forEach(k=>m.set(k,(m.get(k)||[]).concat(p))),m),new Map())].sort((a,b)=>b[1].length-a[1].length).map(([l,a])=>`<li><span>${esc(l)}</span><span>${a.map(p=>`<i ${tt(`<b>${esc(p.id)}</b><br>${esc(p.t)}<br>${esc(p.sev||'Severity not given')}`)} style="display:inline-block;width:15px;height:15px;border-radius:50%;margin-left:4px;vertical-align:-2px;background:var(--${{Moderate:'a',Serious:'b'}[p.sev]||'O'})"></i>`).join('')} <b style="color:var(--ink)">${a.length}</b></span></li>`).join('')}</ul>`:none('None recorded.'));
  const x=ended().filter(p=>!p.iv&&p.tip!='No catheter'),k=(a,f)=>a.filter(f).length;put('tip2',seg([{l:'Intact',v:k(x,p=>p.tip=='Intact'),c:'g'},{l:'Not checked',v:k(x,p=>p.tip=='Not checked'),c:'a',ink:'#0a2342'},{l:'Not intact',v:k(x,p=>p.tip=='Not intact'),c:'b'},...(k(x,p=>!p.tip)?[{l:'Not recorded',v:k(x,p=>!p.tip),c:'noneL',ink:'#0a2342'}]:[])]));
- const z=ended().filter(isThin);put('gap',seg([{l:'Checked',v:k(z,p=>p.gap=='Yes'),c:'g'},{l:'Not checked',v:k(z,p=>p.gap=='No'),c:'b'},...(k(z,p=>!/^(Yes|No)$/.test(p.gap))?[{l:'Not recorded',v:k(z,p=>!/^(Yes|No)$/.test(p.gap)),c:'noneL',ink:'#0a2342'}]:[])]));const f=PT.filter(p=>p.due);put('call',seg([{l:'Done',v:k(f,p=>p.call),c:'g'},{l:'Not yet due',v:k(f,p=>!p.call&&p.due>T0),c:'noneL',ink:'#0a2342'},{l:'Due or overdue',v:k(f,p=>!p.call&&p.due<=T0),c:'b'}]));
+ const z=ended().filter(isThin);put('gap',seg([{l:'Checked',v:k(z,p=>p.gap=='Yes'),c:'g'},{l:'Not checked',v:k(z,p=>p.gap=='No'),c:'b'},...(k(z,p=>!/^(Yes|No)$/.test(p.gap))?[{l:'Not recorded',v:k(z,p=>!/^(Yes|No)$/.test(p.gap)),c:'noneL',ink:'#0a2342'}]:[])]));const f=PT.filter(p=>p.due||p.call);put('call',seg([{l:'Done',v:k(f,p=>p.call&&!p.due),c:'g'},{l:'Not yet due',v:k(f,p=>p.due>T0),c:'noneL',ink:'#0a2342'},{l:'Due or overdue',v:k(f,p=>p.due&&p.due<=T0),c:'b'}]));
  const M=new Map();PT.forEach(p=>p.d.forEach(d=>{if(d.s=='n')return;const m=M.get(d.ms)||[0,0,[]];m[1]++;d.q.length?m[0]++:m[2].push(p);M.set(d.ms,m)}));const r=roundOf(PT);put('rds',`${r.done} of ${r.due} daily reviews were done (${share(r.done,r.due)}). Each square is a day.`);
  const n=Math.round((T0-FROM)/DAY)+1,off=(new Date(FROM).getUTCDay()+6)%7,wks=Math.ceil((n+off)/7),w=W('round'),s=Math.min(84,(w-44)/wks),h=Math.min(30,Math.max(15,s));let b=['Mon','','Wed','','Fri','','Sun'].map((t,i)=>`<text class="s" x="0" y="${i*h+h*.7}">${t}</text>`).join('');for(let i=0;i<n;i++){const ms=FROM+i*DAY,m=M.get(ms),q=i+off,X=44+Math.floor(q/7)*s,Y=q%7*h,z=m&&m[1]-m[0];b+=`<rect ${tt(`<b>${nice(ms)}</b><br>${m?`${m[0]} of ${m[1]} reviews done${z?'<br>Missed: '+esc(ids(m[2])):''}`:'No review due'}`)} x="${X}" y="${Y}" width="${s-3}" height="${h-3}" rx="${Math.min(5,h/4)}" style="fill:var(--${!m?'none':!z?'g':z==1?'a':'b'})"/>`}
  put('round',`<div class="leg"><span><i class="sq" style="background:var(--g)"></i>All seen</span><span><i class="sq" style="background:var(--a)"></i>1 missed</span><span><i class="sq" style="background:var(--b)"></i>2 or more missed</span><span><i class="sq nd"></i>None due</span></div>`+svg(w,7*h,b,'Reviews done on each day'))},
@@ -892,12 +984,13 @@ $('#main').addEventListener('click', async e => {
   else if (a === 'allDo') { S.allDo = true; draw(); }
   else if (a === 'only') { S.only = S.only === b.dataset.k ? '' : b.dataset.k; draw(); if (S.only) $('#round').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   else if (a === 'open') { S.open = S.open === id ? '' : id; S.dating = ''; draw(); $('#p_' + id + ' button')?.focus({ preventScroll: true }); }
-  else if (a === 'jump') { S.only = ''; S.dating = id; S.open = id; draw(); $('#p_' + id).scrollIntoView({ behavior: 'smooth', block: 'start' }); $('#p_' + id + ' button').focus({ preventScroll: true }); }
-  else if (a === 'newdate') { S.dating = S.dating === id ? '' : id; draw(); }
-  else if (a === 'setdate') { b.disabled = true; try { await send('plan', { id, planned: b.dataset.d }, 'New removal date saved: ' + wday(b.dataset.d) + '.'); S.dating = ''; draw(); } catch (err) { toast(err.message); b.disabled = false; } }
+  else if (a === 'jump') { S.why = ''; S.only = ''; S.dating = id; S.open = id; draw(); $('#p_' + id).scrollIntoView({ behavior: 'smooth', block: 'start' }); $('#p_' + id + ' button').focus({ preventScroll: true }); }
+  else if (a === 'why') { S.why = S.why === b.dataset.d ? '' : b.dataset.d; draw(); }
+  else if (a === 'newdate') { S.why = ''; S.dating = S.dating === id ? '' : id; draw(); }
+  else if (a === 'setdate') { b.disabled = true; try { await send('plan', { id, planned: b.dataset.d, reason: S.why || '' }, 'New removal date saved: ' + wday(b.dataset.d) + '.'); S.dating = ''; S.why = ''; draw(); } catch (err) { toast(err.message); b.disabled = false; } }
   else if (a === 'reload') { S.err = ''; draw(); refresh(); }
   else if (a === 'fromTheatre') go('start', S.theatre.items[+b.dataset.i]);
-  else if (['review', 'end', 'call', 'one'].includes(a)) go(a, id);
+  else if (['review', 'end', 'call', 'one', 'power', 'away'].includes(a)) go(a, id);
   else if (a === 'fixr') go('review', { id, fix: byId(id)._reviews[+b.dataset.i] });
   else if (a === 'fixe') go('end', { id, fix: true });
   else if (a === 'undo') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to put it back'; return; } b.disabled = true; try { await send('fixEnd', { id, undo: true }, 'Back on the round list.'); go('today'); } catch (err) { toast(err.message); b.disabled = false; } }
@@ -907,7 +1000,11 @@ $('#main').addEventListener('click', async e => {
   else if (a === 'same') { Object.assign(S.form.v, store.get('last', {})[S.form.v['Technique']]); paint(); }
   else if (a === 'aside') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to set aside'; return; } const t = S.theatre.items[+b.dataset.i]; b.disabled = true; try { await send('setAside', { caseId: t.caseId, kind: t.kind }, 'Set aside.'); } catch (err) { toast(err.message); } }
   else if (a === 'copy') { const t = handover(); try { await navigator.clipboard.writeText(t); toast('Handover copied. Paste it into your group.'); } catch { b.closest('.row').insertAdjacentHTML('afterend', `<textarea rows="8" style="margin-top:10px" readonly>${esc(t)}</textarea>`); } }
-  else if (a === 'dropq') { drop({ p: { key: b.dataset.x } }); draw(); }
+  else if (a === 'dropq') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to discard it for good'; return; } drop({ p: { key: b.dataset.x } }); draw(); }
+  else if (a === 'fixq') { const q = queue().find(x => x.p.key === b.dataset.x); if (q) go(q.action, q.action === 'start' ? { rq: q } : { id: q.p.id, rq: q }); }
+  else if (a === 'tryq') { b.disabled = true; store.set('queue', store.get('queue', []).map(x => x.p.key === b.dataset.x ? { ...x, error: '' } : x)); await flush(); refresh(); }
+  else if (a === 'sure') { S.form.sure = true; $('#form').requestSubmit(); }
+  else if (a === 'thin') { S.form.v._thin = 1; paint(); }
   else if (a === 'person') { const op = b.dataset.op, name = b.dataset.x || $('#pname').value.trim(); if (op === 'add' && !name) return toast('Type the name first.');
     if (op === 'remove' && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to remove'; return; } b.disabled = true;
     try { await call('person', { op, name, role: b.dataset.role }); toast(op === 'add' ? `${name} added. Give them a new code to sign in.` : op === 'remove' ? `${name} removed.` : `${name} is back. Give them a new code.`); if (S.view === 'me') draw(); } catch (err) { toast(err.message); b.disabled = false; } }
@@ -915,7 +1012,7 @@ $('#main').addEventListener('click', async e => {
   else if (a === 'dept') go('dept');
   else if (a === 'me') go('me');
   else if (a === 'mineDays') { S.mineDays = +b.dataset.n; draw(); $(`.work [data-n="${b.dataset.n}"]`)?.focus({ preventScroll: true }); }
-  else if (a === 'out') signOut();
+  else if (a === 'out') { const n = queue().length; if (n && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to sign out'; return toast(`${plural(n, 'entry').replace('entrys', 'entries')} on this phone not sent yet. ${n === 1 ? 'It' : 'They'} will wait here until you sign in again on this phone.`); } signOut(); }
   else if (a === 'code') { if (b.dataset.has && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Cancel old PIN?'; return; } b.disabled = true; try { const r = await call('starter', { name: b.dataset.x }); b.outerHTML = `<b style="font-size:20px;letter-spacing:2px">${esc(r.code)}</b>`; } catch (err) { toast(err.message); b.disabled = false; } }
 });
 { const s = store.get('session', null); if (s) { S.token = s.token; S.me = s.me; enter(); } else names(); }
